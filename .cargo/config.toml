@@ -1,0 +1,11 @@
+[build]
+target = "x86_64-pc-windows-gnu"
+jobs = 8
+
+[target.x86_64-pc-windows-gnu]
+linker = "C:/tools/winlibs/mingw64/bin/gcc.exe"
+# Tek basina calisan exe: libstdc++/winpthread DLL'leri gerekmesin
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=-static", "-L", "native=C:/tools/winlibs/mingw64/lib"]
+
+[env]
+CXXSTDLIB = "static=stdc++"

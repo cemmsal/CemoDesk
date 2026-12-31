@@ -1,0 +1,79 @@
+<p align="center"><img src="assets/logo.png" width="96" alt="CemoDesk logosu"></p>
+<h1 align="center">CemoDesk</h1>
+<p align="center">Arkadaşlar arası uzak masaüstü ve ekran paylaşma programı.<br>Kurulum yok, hesap yok, süre sınırı yok.</p>
+
+<p align="center">
+  <a href="https://github.com/cemmsal/CemoDesk/releases/latest/download/CemoDesk.zip"><b>⬇️ Windows için indir (zip)</b></a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/cemmsal/CemoDesk/releases/latest/download/CemoDesk.exe">Sadece exe</a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/cemmsal/CemoDesk/releases">Bütün sürümler</a>
+</p>
+
+![Ana ekran](docs/ana-koyu.png)
+
+## Nasıl bağlanılır?
+
+1. İkiniz de `CemoDesk.exe`'yi açın.
+2. Ekranını gösterecek kişi 9 haneli numarasını söyler.
+3. Diğeri numarayı yazıp **Bağlan**'a basar.
+4. Ekranını gösteren kişi izin verir: sadece izlesin ya da fare ve klavyeyi de kullansın.
+
+Pencereyi kapatınca CemoDesk saatin yanındaki simgeye iner. Tamamen kapatmak için simgeye sağ tıklayıp **Çıkış**'a bas.
+
+Bir kez bağlandığın kişi arkadaş listene eklenir, sonra numara gerekmez.
+
+## Neler var?
+
+| | |
+|---|---|
+| **Uzak kontrol** | Fare, klavye, ortak pano, ses, birden fazla ekran |
+| **Sadece izle** | Yayın gibi, 1080p ve 60 kareye kadar |
+| **Oda** | En fazla 10 kişi ekranını izler. Girişi sen onaylarsın, oda kapanınca silinir |
+| **Kişi bazlı izin** | Her arkadaş için ayrı: kontrol, pano, ses, kayıt |
+| **Kişiye özel şifre** | İstersen bir arkadaşın kendi şifresiyle sormadan girer. Şifre yalnızca onun bilgisayarında çalışır |
+| **Son 1 dakikayı kaydet** | Güzel anı sonradan videoya çevirir. Arkadaşının ekranı için onun izni gerekir |
+| **İşaret et** | Arkadaşının ekranına halka ve ok çizer, istenirse resimli rehber çıkarır |
+| **Tek tıkla güncelleme** | Yeni sürüm çıkınca sorar, imzasını doğrular, sen basmadan kurmaz |
+| **Açık ve koyu tema** | Windows'a uyar ya da elle seçilir |
+
+| İzlerken | Biri sana bağlıyken |
+|---|---|
+| ![İzleme ekranı](docs/izleme.png) | ![Bağlı kişi kartı](docs/bagli.png) |
+
+| Oda | Açık tema |
+|---|---|
+| ![Oda](docs/oda.png) | ![Açık tema](docs/ana-acik.png) |
+
+## Güvenlik
+
+- Bağlantı uçtan uca şifrelidir ([iroh](https://github.com/n0-computer/iroh), QUIC). Bilgisayarlar doğrudan buluşamazsa veri ortak aktarma sunucusundan şifreli geçer.
+- Sen izin vermeden kimse ekranını göremez. Otomatik kabul ve şifreyle giriş kapalı gelir. İstersen her arkadaşına, yalnızca onun bilgisayarında çalışan ayrı bir şifre verirsin.
+- Kabul etmediğin kişi IP adresini göremez. Kabul ettiğin kişi teknik olarak öğrenebilir.
+- Güncellemeler ayrı bir anahtarla imzalanır. İmzası tutmayan dosya kurulmaz. Program açılınca ve 6 saatte bir GitHub'a bakar.
+- Biri bağlıyken **Ctrl + Alt + K** bağlantıyı hemen keser.
+- **Fare iznini yalnızca güvendiğin kişiye ver.** Bu izinle bilgisayarındaki diğer programları kullanabilir.
+- Program bağımsız bir güvenlik denetiminden geçmedi. Tanıdığın kişilerle kullanmak için yapıldı.
+
+## "Windows kişisel bilgisayarınızı korudu" uyarısı
+
+Program ücretli bir imza sertifikasıyla imzalanmadığı için Windows ilk açılışta bu ekranı gösterebilir. Dosyayı bu sayfadan indirdiysen **Ek bilgi > Yine de çalıştır** ile açabilirsin. Antivirüsünü kapatma.
+
+## Bilinen sınırlar
+
+- Yalnızca Windows. Windows 10'da geliştirildi ve denendi.
+- 0.12, 0.11 ve daha eski sürümlerle bağlanamaz.
+- Yönetici olarak açılmış programları kontrol etmek için CemoDesk'in de yönetici olarak açılması gerekir.
+- Bazı oyunlar uzaktan gelen fare ve klavyeyi kabul etmez.
+
+Ayrıntılı kullanım: [OKU.txt](OKU.txt)
+
+## Kaynaktan derleme
+
+Rust (`x86_64-pc-windows-gnu`), MinGW-w64 GCC, CMake, Ninja ve NASM gerekir.
+
+```
+cargo build --release
+```
+
+Kullanılan açık kaynak kütüphanelerin lisansları: [LISANSLAR.txt](LISANSLAR.txt)

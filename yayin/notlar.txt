@@ -1,0 +1,3 @@
+- Her arkadaşına ayrı şifre verebilirsin. Şifre yalnızca onun bilgisayarında çalışır.
+- Pencereyi kapatınca CemoDesk saatin yanında açık kalır. Simgeye sağ tıklayıp Çıkış ile tamamen kapanır.
+- Yeni sürümler artık tek tıkla kurulur.
