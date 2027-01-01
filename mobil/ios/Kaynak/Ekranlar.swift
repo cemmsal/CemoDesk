@@ -77,7 +77,7 @@ private struct Sekmeler: View {
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom) {
             HStack(spacing: 4) {
-                ForEach(Array([("person", "Arkadaşlar"), ("number", "Numara"), ("slider.horizontal.3", "Ayarlar")].enumerated()), id: \.0) { i, s in
+                ForEach(Array([("person", "Arkadaşlar"), ("number", "Numara"), ("slider.horizontal.3", "Ayarlar")].enumerated()), id: \.offset) { i, s in
                     Button { u.sekme = i } label: {
                         VStack(spacing: 3) { Image(systemName: s.0).font(.system(size: 19)).frame(height: 22); Text(s.1).font(.caption.weight(.semibold)).lineLimit(1) }
                             .foregroundStyle(u.sekme == i ? r.yazi : r.soluk).frame(maxWidth: .infinity).padding(.vertical, 7)

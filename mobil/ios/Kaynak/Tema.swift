@@ -30,14 +30,19 @@ struct Dugme: View {
     var bas: () -> Void
     @Environment(\.renk) private var r
 
-    var body: some View {
-        let (z, y): (Color, Color) = !acik ? (r.yumusak, r.soluk) : switch tur {
-        case .ana: (r.mavi, .white)
-        case .yumusak: (r.yumusak, r.yazi)
-        case .bos: (.clear, r.simge)
-        case .cerceve: (.clear, r.kotu)
-        case .kirmizi: (r.kirmizi, .white)
+    private var renkler: (Color, Color) {
+        if !acik { return (r.yumusak, r.soluk) }
+        switch tur {
+        case .ana: return (r.mavi, .white)
+        case .yumusak: return (r.yumusak, r.yazi)
+        case .bos: return (.clear, r.simge)
+        case .cerceve: return (.clear, r.kotu)
+        case .kirmizi: return (r.kirmizi, .white)
         }
+    }
+
+    var body: some View {
+        let (z, y) = renkler
         Button(action: bas) {
             HStack(spacing: 9) {
                 if let simge { Image(systemName: simge) }

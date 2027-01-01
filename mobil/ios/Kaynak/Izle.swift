@@ -162,8 +162,14 @@ private struct Baglanti: View {
     var renk: Color
     @EnvironmentObject private var u: Uyg
     @Environment(\.renk) private var r
+    private var hal: (Color, String) {
+        if u.d.asama == "kopuk" { return (r.uyari, "Bağlantı koptu") }
+        if !u.olcum.dogrudan { return (r.uyari, "Yavaş yol") }
+        return (r.iyi, u.d.oda && u.d.kalan_dk > 0 ? "Oda, \(u.d.kalan_dk) dk kaldı" : "Bağlantı iyi")
+    }
+
     var body: some View {
-        let (n, s): (Color, String) = u.d.asama == "kopuk" ? (r.uyari, "Bağlantı koptu") : !u.olcum.dogrudan ? (r.uyari, "Yavaş yol") : u.d.oda && u.d.kalan_dk > 0 ? (r.iyi, "Oda, \(u.d.kalan_dk) dk kaldı") : (r.iyi, "Bağlantı iyi")
+        let (n, s) = hal
         HStack(spacing: 7) { Circle().fill(n).frame(width: 8, height: 8); Text(s).font(.footnote).foregroundStyle(renk).lineLimit(1) }
     }
 }
@@ -179,7 +185,7 @@ private struct SohbetAlani: View {
             ScrollViewReader { p in
                 GeometryReader { g in
                     ScrollView {
-                        VStack(spacing: 8) { ForEach(Array(u.d.sohbet.enumerated()), id: \.0) { i, s in satir(s).id(i) } }.frame(maxWidth: .infinity, minHeight: g.size.height, alignment: .bottom)
+                        VStack(spacing: 8) { ForEach(Array(u.d.sohbet.enumerated()), id: \.offset) { i, s in satir(s).id(i) } }.frame(maxWidth: .infinity, minHeight: g.size.height, alignment: .bottom)
                     }
                     .scrollDismissesKeyboard(.interactively)
                     .onAppear { p.scrollTo(u.d.sohbet.count - 1, anchor: .bottom) }

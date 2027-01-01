@@ -102,8 +102,8 @@ final class Cozucu: @unchecked Sendable {
         if let o = oturum, !VTDecompressionSessionCanAcceptFormatDescription(o, formatDescription: b) { kapat() }
         if oturum == nil {
             let bicimi: [CFString: Any] = [kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary]
-            guard VTDecompressionSessionCreate(allocator: nil, formatDescription: b, decoderSpecification: nil, imageBufferAttributes: bicimi as CFDictionary, outputCallback: nil, decompressionSessionOut: &oturum) == noErr, let oturum else { return }
-            VTSessionSetProperty(oturum, key: kVTDecompressionPropertyKey_RealTime, value: kCFBooleanTrue)
+            guard VTDecompressionSessionCreate(allocator: nil, formatDescription: b, decoderSpecification: nil, imageBufferAttributes: bicimi as CFDictionary, outputCallback: nil, decompressionSessionOut: &self.oturum) == noErr, let o = self.oturum else { return }
+            VTSessionSetProperty(o, key: kVTDecompressionPropertyKey_RealTime, value: kCFBooleanTrue)
         }
         (bicim, ps) = (b, p)
         let g = CMVideoFormatDescriptionGetPresentationDimensions(b, usePixelAspectRatio: false, useCleanAperture: true)
@@ -119,7 +119,7 @@ final class Cozucu: @unchecked Sendable {
         guard CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: r, formatDescriptionOut: &b) == noErr, let b else { return }
         var z = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()), decodeTimeStamp: .invalid)
         guard CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: r, formatDescription: b, sampleTiming: &z, sampleBufferOut: &o) == noErr, let o else { return }
-        if let a = CMSampleBufferGetSampleAttachmentsArray(o, createIfNecessary: true) as? [NSMutableDictionary] { a.first?[kCMSampleAttachmentKey_DisplayImmediately] = true }
+        if let a = CMSampleBufferGetSampleAttachmentsArray(o, createIfNecessary: true) as NSArray? { (a.firstObject as? NSMutableDictionary)?.setObject(true, forKey: kCMSampleAttachmentKey_DisplayImmediately as NSString) }
         if katman.status == .failed || katman.requiresFlushToResumeDecoding { katman.flush() }
         katman.enqueue(o)
     }
