@@ -49,4 +49,8 @@ mod net {
 
 #[cfg(target_os = "android")]
 mod android;
+#[cfg(any(target_vendor = "apple", test))]
+mod ios;
+#[cfg(any(target_os = "android", target_vendor = "apple", test))]
+mod kopru;
 pub mod izle;

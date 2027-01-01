@@ -1,0 +1,33 @@
+name: CemoDesk
+options: { bundleIdPrefix: com.cemodesk, deploymentTarget: { iOS: "16.0" }, createIntermediateGroups: true }
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  CemoDesk:
+    type: application
+    platform: iOS
+    sources: [Kaynak, Assets.xcassets, PrivacyInfo.xcprivacy]
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: CemoDesk
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDevelopmentRegion: tr
+        UILaunchScreen: {}
+        UIRequiredDeviceCapabilities: [arm64]
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        NSLocalNetworkUsageDescription: Arkadaşın aynı Wi-Fi'daysa görüntü internete çıkmadan, daha hızlı gelir.
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.cemodesk.mobil
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_OBJC_BRIDGING_HEADER: cemo.h
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": $(SRCROOT)/lib/aarch64-apple-ios
+        "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": $(SRCROOT)/lib/aarch64-apple-ios-sim
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+        OTHER_LDFLAGS: -lcemo_cekirdek -framework Security -framework SystemConfiguration -framework Network -framework CoreFoundation

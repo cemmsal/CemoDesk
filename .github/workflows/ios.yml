@@ -1,0 +1,70 @@
+name: iOS
+on:
+  push:
+    paths: ['mobil/ios/**', 'mobil/cekirdek/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+    inputs:
+      testflight:
+        description: TestFlight'a da gönder
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency: { group: 'ios-${{ github.ref }}', cancel-in-progress: true }
+
+jobs:
+  deneme:
+    runs-on: macos-26
+    timeout-minutes: 50
+    env: { CARGO_TARGET_DIR: '${{ github.workspace }}/target/mobil' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target/mobil
+          key: ios-sim-${{ hashFiles('mobil/cekirdek/Cargo.lock') }}
+      - run: xcodebuild -version; rustc --version; brew install -q xcodegen
+      - name: Çekirdek
+        run: sh mobil/ios/cekirdek.sh aarch64-apple-ios-sim
+      - name: Uygulama
+        working-directory: mobil/ios
+        run: |
+          set -o pipefail
+          xcodegen -q
+          xcodebuild -project CemoDesk.xcodeproj -scheme CemoDesk -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath cikti CODE_SIGN_IDENTITY=- build > derleme.txt 2>&1 || { grep -E 'error:|undefined|ld:' -A4 derleme.txt | head -80; exit 1; }
+          grep 'warning:' derleme.txt | sort -u | head -20 || true
+      - name: Ekran resimleri
+        working-directory: mobil/ios
+        run: sh resimler.sh cikti/Build/Products/Debug-iphonesimulator/CemoDesk.app resim
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: ekranlar, path: mobil/ios/resim, retention-days: 5 }
+
+  testflight:
+    if: github.event_name == 'workflow_dispatch' && inputs.testflight && github.ref == 'refs/heads/main'
+    needs: deneme
+    runs-on: macos-26
+    timeout-minutes: 50
+    # Apple anahtari yalnizca bu ortamda durur.
+    environment: testflight
+    env: { CARGO_TARGET_DIR: '${{ github.workspace }}/target/mobil' }
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install -q xcodegen && sh mobil/ios/cekirdek.sh aarch64-apple-ios
+      - name: Paketle ve gönder
+        working-directory: mobil/ios
+        env:
+          EKIP: ${{ secrets.APPLE_TEAM_ID }}
+          KIMLIK: ${{ secrets.ASC_KEY_ID }}
+          VEREN: ${{ secrets.ASC_ISSUER_ID }}
+          ANAHTAR: ${{ secrets.ASC_KEY_P8 }}
+          SAYI: ${{ github.run_number }}
+        run: |
+          set -e
+          umask 077; P="$RUNNER_TEMP/anahtar.p8"; printf '%s\n' "$ANAHTAR" > "$P"; trap 'rm -f "$P"' EXIT
+          xcodegen -q
+          xcodebuild -project CemoDesk.xcodeproj -scheme CemoDesk -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/c.xcarchive" CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$SAYI" DEVELOPMENT_TEAM="$EKIP" -quiet archive
+          /usr/libexec/PlistBuddy -c 'Add :method string app-store-connect' -c 'Add :destination string upload' -c 'Add :signingStyle string automatic' -c 'Add :testFlightInternalTestingOnly bool true' -c "Add :teamID string $EKIP" "$RUNNER_TEMP/e.plist"
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/c.xcarchive" -exportOptionsPlist "$RUNNER_TEMP/e.plist" -exportPath "$RUNNER_TEMP/c" -allowProvisioningUpdates -authenticationKeyPath "$P" -authenticationKeyID "$KIMLIK" -authenticationKeyIssuerID "$VEREN"

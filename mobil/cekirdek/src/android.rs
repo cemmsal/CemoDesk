@@ -1,9 +1,7 @@
 //! Kotlin'deki `Cekirdek` nesnesinin karsiligi.
-use crate::izle::{Izleyici, yeni_anahtar};
+use crate::{izle::yeni_anahtar, kopru::{self, IZ}};
 use jni::{JNIEnv, objects::{JByteArray, JByteBuffer, JObject, JString}, sys::{jboolean, jbyteArray, jint, jlong, jstring}};
-use std::{ffi::c_void, sync::{Once, OnceLock}, time::Duration};
-
-static IZ: OnceLock<Izleyici> = OnceLock::new();
+use std::{ffi::c_void, sync::Once, time::Duration};
 
 fn metin(env: &mut JNIEnv, s: &JString) -> String {
     env.get_string(s).map(Into::into).unwrap_or_default()
@@ -33,15 +31,7 @@ pub extern "system" fn Java_com_cemodesk_mobil_Cekirdek_yeniAnahtar(env: JNIEnv,
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_cemodesk_mobil_Cekirdek_kur(mut env: JNIEnv, _o: JObject, anahtar: JByteArray, takma: JString, cihaz: JString) -> jboolean {
     let (t, c) = (metin(&mut env, &takma), metin(&mut env, &cihaz));
-    if let Some(i) = IZ.get() {
-        i.ad_degis(&t, &c);
-        return 1;
-    }
-    let Some(k) = env.convert_byte_array(&anahtar).ok().and_then(|v| <[u8; 32]>::try_from(v).ok()) else { return 0 };
-    match Izleyici::new(k, &t, &c) {
-        Ok(i) => { let _ = IZ.set(i); 1 }
-        Err(_) => 0,
-    }
+    kopru::kur(&env.convert_byte_array(&anahtar).unwrap_or_default(), &t, &c) as jboolean
 }
 
 #[unsafe(no_mangle)]
@@ -56,21 +46,10 @@ pub extern "system" fn Java_com_cemodesk_mobil_Cekirdek_durum(env: JNIEnv, _o: J
     java(&env, &s)
 }
 
-/// Kareyi dogrudan cozucunun tamponuna yazar. Donen: sira << 24 | uzunluk; -1 kare yok; -2 tampona sigmadi.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_cemodesk_mobil_Cekirdek_kare(env: JNIEnv, _o: JObject, tampon: JByteBuffer, ms: jint) -> jlong {
-    let (Some(i), Ok(p), Ok(n)) = (IZ.get(), env.get_direct_buffer_address(&tampon), env.get_direct_buffer_capacity(&tampon)) else { return -1 };
-    if p.is_null() {
-        return -1;
-    }
-    i.kare(Duration::from_millis(ms.clamp(0, 1000) as u64), |seq, d| {
-        if d.len() > n || d.len() >= 1 << 24 {
-            return -2;
-        }
-        // Tampon en az n bayt ve bu cagri boyunca yalnizca bizim.
-        unsafe { std::ptr::copy_nonoverlapping(d.as_ptr(), p, d.len()) };
-        (seq as i64) << 24 | d.len() as i64
-    }).unwrap_or(-1)
+    let (Ok(p), Ok(n)) = (env.get_direct_buffer_address(&tampon), env.get_direct_buffer_capacity(&tampon)) else { return -1 };
+    unsafe { kopru::kare(p, n, ms) }
 }
 
 #[unsafe(no_mangle)]
@@ -94,18 +73,7 @@ pub extern "system" fn Java_com_cemodesk_mobil_Cekirdek_yaz(mut env: JNIEnv, _o:
     if let Some(i) = IZ.get() { i.yaz(&s) }
 }
 
-/// 0 bitir, 1 yeni cozucu, 2 duraklat, 3 surdur, 4 ekran sec, 5 kalite, 6 ag degisti.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_cemodesk_mobil_Cekirdek_emir(_e: JNIEnv, _o: JObject, n: jint, deger: jint) {
-    let Some(i) = IZ.get() else { return };
-    match n {
-        0 => i.bitir(),
-        1 => i.yeni_cozucu(),
-        2 => i.duraklat(true),
-        3 => i.duraklat(false),
-        4 => i.ekran_sec(deger.clamp(0, 7) as u8),
-        5 => i.kalite(deger.clamp(0, 4) as u8),
-        6 => i.ag_degisti(),
-        _ => {}
-    }
+    kopru::emir(n, deger);
 }

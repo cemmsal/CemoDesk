@@ -1,0 +1,172 @@
+import Network
+import SwiftUI
+
+struct Satir: Decodable, Hashable { var kim: String; var yazi: String; var ben: Bool }
+
+struct Durum: Decodable {
+    var surum: UInt64 = .max
+    var hazir = false
+    var asama = "bos"
+    var neden = ""
+    var ad = ""
+    var kimlik = ""
+    var oda = false
+    var ekranlar = 1
+    var ekran = 0
+    var gizli = false
+    var odadakiler: [String] = []
+    var kalan_dk = 0
+    var sohbet: [Satir] = []
+}
+
+private struct Ham: Decodable { var kare = 0; var bayt: Int64 = 0; var hazirlama = 0; var yol = 0; var dogrudan = true }
+struct Olcum { var kare = 0; var ms = 0; var mbit = 0.0; var toplamMb = 0; var dogrudan = true }
+
+/// Ekranlarin okudugu tek yer.
+@MainActor final class Uyg: ObservableObject {
+    static let bu = Uyg()
+
+    @Published var d = Durum()
+    @Published var olcum = Olcum()
+    @Published var arkadaslar: [Arkadas] = []
+    /// Izlenen ya da aranan kisi; listemdeki adiyla.
+    @Published var kime = ""
+    @Published var kapandi = false
+    @Published var sekme = 0
+    /// PC'nin kalite sayisi: 4 en iyi, 2 720p, 3 540p.
+    @Published var kalite = 4
+    @AppStorage("takma") var takma = ""
+    /// 0 telefona uy, 1 acik, 2 koyu.
+    @AppStorage("tema") var tema = 0
+    /// Arka planda kac dakika sonra kapansin.
+    @AppStorage("sure") var sure = 5
+    @AppStorage("tasarruf") var tasarruf = true
+
+    private(set) var deneme = false
+    private var hedef = ""
+    private var sifre = ""
+    private var alta: Date?
+    private var izin = UIBackgroundTaskIdentifier.invalid
+    private let ag = NWPathMonitor()
+    private var pahali = false
+    private var onceki = (kare: 0, bayt: Int64(0), an: Date())
+
+    var bagli: Bool { ["ariyor", "onay", "izliyor", "kopuk"].contains(d.asama) }
+    var izliyor: Bool { d.asama == "izliyor" || d.asama == "kopuk" }
+
+    func baslat() {
+        #if DEBUG
+        if Ornek.kur(self) { deneme = true; return }
+        #endif
+        arkadaslar = Kasa.arkadaslar()
+        let (t, c) = (takma, UIDevice.current.model)
+        Cekirdek.sira.async { let k = Kasa.kimlik(); _ = cemo_kur(k, t, c) }
+        ag.pathUpdateHandler = { p in
+            Cekirdek.emir(.agDegisti)
+            Task { @MainActor in Uyg.bu.pahali = p.isExpensive }
+        }
+        ag.start(queue: .global(qos: .utility))
+        Thread.detachNewThread {
+            var s = UInt64.max
+            while true {
+                guard let y = try? JSONDecoder().decode(Durum.self, from: Cekirdek.al(cemo_durum(s, 1000))) else { Thread.sleep(forTimeInterval: 0.05); continue }
+                if y.surum == s { continue }
+                s = y.surum
+                DispatchQueue.main.async { Uyg.bu.yeni(y) }
+            }
+        }
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in Task { @MainActor in Uyg.bu.olc() } }
+    }
+
+    func takmaYaz(_ s: String) {
+        takma = String(s.prefix(24))
+        let t = takma, c = UIDevice.current.model
+        Cekirdek.sira.async { _ = cemo_kur(nil, t, c) }
+    }
+
+    func izle(_ h: String, _ s: String, _ ad: String) {
+        (hedef, sifre, kime, kapandi) = (h, s, ad, false)
+        d = Durum(surum: d.surum, hazir: d.hazir, asama: "ariyor")
+        kalite = tasarruf && pahali ? 3 : 4
+        let q = kalite
+        Cekirdek.sira.async {
+            cemo_emir(Emir.kalite.rawValue, Int32(q))
+            if !cemo_baglan(h, s) { DispatchQueue.main.async { Uyg.bu.d.asama = "bitti"; Uyg.bu.d.neden = "Numara 9 haneli olmalı." } }
+        }
+    }
+
+    func yeniden() { izle(hedef, sifre, kime) }
+    func bitir() { kapandi = false; d.asama = "bos"; Cekirdek.emir(.bitir) }
+    func kaliteSec(_ q: Int) { kalite = q; Cekirdek.emir(.kalite, q) }
+    func yaz(_ s: String) { Cekirdek.sira.async { cemo_yaz(s) } }
+    func sil(_ a: Arkadas) { arkadaslar.removeAll { $0.id == a.id }; Kasa.arkadaslar(arkadaslar) }
+
+    private func yeni(_ y: Durum) {
+        let once = d.asama
+        d = y
+        guard y.asama == "izliyor", once != "izliyor" else { return }
+        if y.oda { kime = y.ad; return }
+        let eski = arkadaslar.first { $0.id == y.kimlik }
+        // Ad degisse de listemdeki kalir: taniyan anahtardir, ad degil.
+        let a = Arkadas(id: y.kimlik, ad: eski?.ad ?? (y.ad.components(separatedBy: " (").first ?? y.ad), sifre: sifre.isEmpty ? eski?.sifre ?? "" : sifre, son: Date())
+        kime = a.ad
+        arkadaslar = [a] + arkadaslar.filter { $0.id != a.id }
+        let l = arkadaslar
+        Cekirdek.sira.async { Kasa.arkadaslar(l) }
+    }
+
+    private func olc() {
+        guard d.asama == "izliyor", let h = try? JSONDecoder().decode(Ham.self, from: Cekirdek.al(cemo_olcum())) else { return }
+        let sn = max(Date().timeIntervalSince(onceki.an), 0.001)
+        olcum = Olcum(kare: max(0, Int((Double(h.kare - onceki.kare) / sn).rounded())), ms: h.hazirlama + h.yol, mbit: Double(h.bayt - onceki.bayt) * 8 / sn / 1e6, toplamMb: Int(h.bayt >> 20), dogrudan: h.dogrudan)
+        onceki = (h.kare, h.bayt, Date())
+    }
+
+    // MARK: arka plan
+
+    func arkada() {
+        guard bagli, !deneme, alta == nil else { return }
+        alta = Date()
+        if sure == 0 { return sonlandir() }
+        Cekirdek.emir(.duraklat)
+        // iPhone uygulamayi birazdan dondurur; o ana kadar baglanti acik kalsin.
+        izin = UIApplication.shared.beginBackgroundTask { Task { @MainActor in Uyg.bu.izniBirak() } }
+    }
+
+    func onde() {
+        izniBirak()
+        guard let a = alta else { return }
+        alta = nil
+        if Date().timeIntervalSince(a) >= Double(sure) * 60 { if bagli { sonlandir() } } else { Cekirdek.emir(.surdur) }
+    }
+
+    private func sonlandir() { Cekirdek.emir(.bitir); Cekirdek.emir(.surdur); d.asama = "bos"; kapandi = true; alta = nil }
+    private func izniBirak() { if izin != .invalid { UIApplication.shared.endBackgroundTask(izin); izin = .invalid } }
+}
+
+#if DEBUG
+/// Ekran resimleri icin: simulator CEMO_EKRAN ile acilir, cekirdek calismaz. Adlar uydurmadir.
+@MainActor enum Ornek {
+    static func kur(_ u: Uyg) -> Bool {
+        let o = ProcessInfo.processInfo.environment
+        guard let e = o["CEMO_EKRAN"] else { return false }
+        u.takma = e == "ad" ? "" : "Deniz"
+        u.tema = o["CEMO_TEMA"].flatMap(Int.init) ?? 2
+        u.kime = "Mert"
+        u.olcum = Olcum(kare: 58, ms: 41, mbit: 9.4, toplamMb: 212)
+        if e != "bos" { u.arkadaslar = ["Mert", "Deniz", "Ali", "Zeynep"].map { Arkadas(id: $0, ad: $0, sifre: $0 == "Mert" ? "x" : "", son: Date()) } }
+        u.d = Durum(hazir: true)
+        switch e {
+        case "numara": u.sekme = 1
+        case "ayar": u.sekme = 2
+        case "onay": u.d.asama = "onay"
+        case "kapandi": u.kapandi = true
+        case "izle", "kopuk":
+            u.d = Durum(hazir: true, asama: e == "izle" ? "izliyor" : "kopuk", ad: "Mert (evpc)", ekranlar: 2,
+                        sohbet: [Satir(kim: "Mert (evpc)", yazi: "Görüntü geliyor mu?", ben: false), Satir(kim: "Deniz (iPhone)", yazi: "Evet, çok net", ben: true), Satir(kim: "Mert (evpc)", yazi: "Birazdan başlıyorum", ben: false)])
+        default: break
+        }
+        return true
+    }
+}
+#endif

@@ -185,6 +185,23 @@ mod tests {
         v
     }
 
+    /// iPhone uygulamasinin cozucu denemesi icin ornek kareler: [uzunluk u32][kare]... CEMO_KLIP = yazilacak dosya.
+    #[test]
+    #[ignore]
+    fn write_sample_clip() {
+        let (w, h) = (640, 360);
+        let (mut e, mut out) = (Enc::new(1_500_000, 30.0, true).unwrap(), Vec::new());
+        for t in 0..40 {
+            let b = e.encode(&picture(w, h, t), w, h).unwrap();
+            if !b.is_empty() {
+                out.extend((b.len() as u32).to_le_bytes());
+                out.extend(b);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(33));
+        }
+        std::fs::write(std::env::var("CEMO_KLIP").unwrap(), out).unwrap();
+    }
+
     #[test]
     fn roundtrip_1080p() {
         let (w, h) = (1920, 1080);
