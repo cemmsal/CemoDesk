@@ -88,7 +88,7 @@ pub fn open(b: &[u8], key: &PublicKey) -> Result<Info> {
     let json = &b[n + 1..];
     key.verify(&[DOMAIN, json].concat(), &Signature::from_bytes(&sig)).map_err(|_| anyhow!("imza tutmuyor"))?;
     let i: Info = serde_json::from_slice(json)?;
-    ensure!(parts(&i.version).is_some() && i.sha256.len() == 64 && i.size > 0 && i.size <= MAX_EXE, "sürüm bilgisi geçersiz");
+    ensure!(parts(&i.version).is_some() && unhex::<32>(&i.sha256).is_some() && i.size > 0 && i.size <= MAX_EXE, "sürüm bilgisi geçersiz");
     Ok(i)
 }
 

@@ -337,7 +337,7 @@ pub fn root() -> PathBuf {
 }
 
 /// (ayar parcalari: SPS ve PPS, ikisi de varsa; tam kare mi; herhangi bir ayar parcasi var mi). Ilk goruntu diliminde durur.
-fn header(d: &[u8]) -> (Option<Vec<u8>>, bool, bool) {
+pub(crate) fn header(d: &[u8]) -> (Option<Vec<u8>>, bool, bool) {
     let mut at = d.windows(3).enumerate().filter(|(_, w)| *w == [0, 0, 1]).map(|(i, _)| i).peekable();
     let (mut out, mut seen) = (vec![], (false, false));
     while let Some(i) = at.next() {

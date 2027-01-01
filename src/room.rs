@@ -1,9 +1,10 @@
 //! Oda: tek kullanimlik numarayla gelen, oda sahibinin onayladigi kisiler onun ekranini izler.
-//! Oda bir saat yasar, son bes dakikada uzatilabilir. Sohbet yalnizca bellektedir.
+//! Odanin suresini sahibi secer; son bes dakikada ve sure dolunca bir dakika icinde uzatabilir.
+//! Sure dolunca goruntu ve ses hemen durur, uzatilmazsa oda silinir. Sohbet yalnizca bellektedir.
 //! Oda kendi gecici kimligiyle acilir; kapaninca numara, kimlik ve uyeler silinir, kimse kisilere eklenmez.
 //! Ekran bir kez yakalanir ve bir kez sikistirilir; ayni paket herkese gider. Interneti yetismeyen uye
 //! ikinci, kucuk goruntuye gecer ki digerleri yavaslamasin.
-use crate::{capture, code, codec::{self, AnyEnc, Enc}, hw::nal_kinds, net::*, proto::*, rate::Rate};
+use crate::{capture, code, codec::{self, AnyEnc, Enc}, hw::nal_kinds, net::*, perm::{Mode, Perm, Rec}, proto::*, rate::Rate, voice::{self, Voice}};
 use anyhow::{Result, anyhow, bail};
 use iroh::{Endpoint, EndpointId, SecretKey, endpoint::{Connection, RecvStream, SendStream}};
 use std::{
@@ -15,7 +16,14 @@ use tokio::{sync::{mpsc, oneshot}, time::timeout};
 
 pub const MAX_MEMBERS: usize = 10;
 pub const MAX_LINES: usize = 200;
-const LIFE: Duration = Duration::from_secs(3600);
+/// Oda acarken secilebilen sureler, dakika.
+pub const LIVES: [u16; 6] = [15, 30, 60, 120, 240, 480];
+pub const LIFE: u16 = 60;
+/// Sure dolunca uzatma bu kadar beklenir.
+const WAIT: Duration = Duration::from_secs(if cfg!(test) { 5 } else { 60 });
+/// Seritten ve kisayoldan uzatma, dakika.
+const QUICK: u16 = 30;
+pub const OVER: &str = "Süre doldu";
 /// Uzatma dugmesi bu kadar kala cikar.
 const LAST: Duration = Duration::from_secs(300);
 /// Interneti kopan bu sure icinde onaysiz doner; kendisi cikan yeniden onaya duser.
@@ -25,6 +33,15 @@ const HARD: u32 = 14;
 /// Tum uyelere giden toplam yukleme siniri.
 const UPLOAD: u32 = 40_000_000;
 const TICK: Duration = Duration::from_millis(400);
+
+fn mins(m: u16) -> Duration {
+    Duration::from_secs(m as u64 * 60)
+}
+
+/// "30 dk", "2 saat"
+pub fn span(m: u16) -> String {
+    if m < 60 { format!("{m} dk") } else { format!("{} saat", m / 60) }
+}
 
 /// (kare, hangi nesilde alindi)
 type Packet = (Arc<Vec<u8>>, u32);
@@ -76,6 +93,16 @@ pub struct Member {
     /// Tam kare gelene kadar baska kare gonderilmez.
     need: AtomicBool,
     hears: AtomicBool,
+    since: Instant,
+    /// Oda sahibi bu kisiye kendi ekranini kaydetme izni verdi.
+    pub rec: AtomicBool,
+    /// Yetkiler'de "kaydetmesine izin verme" secili: toplu izin de gecmez.
+    pub no_rec: AtomicBool,
+    /// Surumunun bildikleri (bkz. proto::CAP_ASK).
+    pub caps: u8,
+    /// Sesli konusmadaki sayisi ve mikrofonu.
+    pub tag: u8,
+    pub mic: AtomicBool,
     tx: mpsc::Sender<Packet>,
     back: Back,
 }
@@ -170,6 +197,8 @@ struct Stage {
     show: std::sync::mpsc::SyncSender<Video>,
     show_need: bool,
     alive: Arc<AtomicBool>,
+    /// Cozucusunun kimligi (bkz. dec::hung).
+    dec: usize,
 }
 
 /// Ekranini gostermek isteyen uye.
@@ -195,7 +224,29 @@ pub struct Room {
     names: Mutex<HashMap<EndpointId, String>>,
     denied: Mutex<HashMap<EndpointId, u8>>,
     waiting: Mutex<Vec<Waiting>>,
+    /// Kapida biri varken durur; kim once gelip gittiginden bagimsiz. Hep `waiting` kilitliyken degisir.
+    ring: Mutex<Option<crate::sys::Ring>>,
     ends: Mutex<Instant>,
+    /// Sure doldu, uzatma bekleniyor. Yalnizca `ends` kilitliyken degisir.
+    over: AtomicBool,
+    /// Ekrani sure dolunca biz gizledik: uzatilinca yeniden acilir.
+    shut: AtomicBool,
+    /// Odadaki herkes oda sahibinin ekranini kaydedebilir.
+    pub rec_all: AtomicBool,
+    rec_asks: Mutex<Vec<Asking>>,
+    /// Gunluk icin; oda sahibinin kapali odasi programi acik tutmasin diye zayif.
+    home: std::sync::OnceLock<std::sync::Weak<Shared>>,
+    rec_quiet: Mutex<HashMap<EndpointId, Instant>>,
+    /// Oda sahibinin sesli konusmasi ve adi; oda calisinca kurulur.
+    voice: std::sync::OnceLock<(Arc<Voice>, String)>,
+    /// Cikip giren kisinin sayisi degismez: susturulan susturulmus kalir.
+    tags: Mutex<HashMap<EndpointId, u8>>,
+    /// Oda sahibinin konusmasini kapattigi kisiler.
+    gagged: Mutex<HashSet<EndpointId>>,
+    /// Bu odada kisiye verilen ya da geri alinan kayit izni; kopup donunce de gecerlidir.
+    recs: Mutex<HashMap<EndpointId, bool>>,
+    /// Yetki okuma + uygulama butundur: iceri giren kisi, o anda geri alinan izni tasimasin. Diger kilitlerden once alinir.
+    perm_gate: Mutex<()>,
     expired: AtomicBool,
     /// Ekran gizli: hicbir goruntu, imlec ve ses gitmez.
     /// Tek sayi: gizli. Her degisimde artar ki arada alinan kare de fark edilsin.
@@ -228,8 +279,8 @@ impl Room {
     fn new() -> Self {
         Self {
             code: code::new_code(), ready: false.into(), locked: false.into(), sound: false.into(), screen: capture::monitors().first().map_or(0, |m| m.id).into(), quality: 0.into(), bps: 0.into(),
-            load: (false.into(), 0.into(), 0.into()), members: Default::default(), banned: Default::default(), grace: Default::default(), names: Default::default(), denied: Default::default(), waiting: Default::default(),
-            ends: Mutex::new(Instant::now() + LIFE), expired: false.into(), veil: 0.into(), epoch: 0.into(), chat: Default::default(), stop: false.into(),
+            load: (false.into(), 0.into(), 0.into()), members: Default::default(), banned: Default::default(), grace: Default::default(), names: Default::default(), denied: Default::default(), waiting: Default::default(), ring: Default::default(),
+            ends: Mutex::new(Instant::now() + mins(LIFE)), over: false.into(), shut: false.into(), rec_all: false.into(), rec_asks: Default::default(), home: Default::default(), rec_quiet: Default::default(), voice: Default::default(), tags: Default::default(), gagged: Default::default(), recs: Default::default(), perm_gate: Default::default(), expired: false.into(), veil: 0.into(), epoch: 0.into(), chat: Default::default(), stop: false.into(),
             stage: Default::default(), points: true.into(), marks: Default::default(), asking: Default::default(), quiet: Default::default(), solo: false, cap: u32::MAX.into(),
             closed: Default::default(), strip: Default::default(), label: Default::default(),
         }
@@ -270,22 +321,62 @@ impl Room {
     pub fn left(&self) -> Duration {
         guard(&self.ends).saturating_duration_since(Instant::now())
     }
+    /// Oda acilirken secilen sure, dakika.
+    pub fn set_life(&self, m: u16) {
+        *guard(&self.ends) = Instant::now() + mins(m.clamp(LIVES[0], LIVES[5]));
+    }
     pub fn may_extend(&self) -> bool {
         self.left() <= LAST
     }
-    pub fn extend(&self) {
-        // Tek kilit altinda: suresi dolmus oda geri gelmesin.
+    /// Sure doldu: odanin silinmesine kalan saniye.
+    pub fn over(&self) -> Option<u64> {
+        let left = WAIT.saturating_sub(guard(&self.ends).elapsed());
+        self.over.load(SeqCst).then(|| left.as_millis().div_ceil(1000) as u64)
+    }
+    pub fn extend(&self, m: u16) {
+        // Tek kilit altinda: silinen oda geri gelmesin.
         let ok = {
             let (mut ends, now) = (guard(&self.ends), Instant::now());
-            let ok = *ends > now && *ends - now <= LAST;
+            let ok = !self.expired.load(SeqCst) && ends.saturating_duration_since(now) <= LAST;
             if ok {
-                *ends += LIFE;
+                *ends = (*ends).max(now) + mins(m);
+                self.over.store(false, SeqCst);
+                if self.shut.swap(false, SeqCst) {
+                    self.hide(false);
+                }
             }
             ok
         };
         if ok {
-            self.say("", "Oda 1 saat uzatıldı.");
+            self.say("", &format!("Oda {} uzatıldı.", span(m)));
         }
+    }
+    /// Saat: sure dolunca yayin durur. true: uzatma suresi de bitti, oda silinecek.
+    fn tick(&self) -> bool {
+        let first = {
+            let ends = guard(&self.ends);
+            let late = Instant::now().checked_duration_since(*ends);
+            match late {
+                None => return false,
+                Some(l) if l >= WAIT => {
+                    self.expired.store(true, SeqCst);
+                    return true;
+                }
+                _ => {}
+            }
+            let first = !self.over.swap(true, SeqCst);
+            if first {
+                self.shut.store(!self.hidden(), SeqCst);
+                self.hide(true);
+            }
+            first
+        };
+        if first {
+            self.end_stage(None); // gosteren varsa o da biter
+            self.mute_all();
+            self.say("", "Odanın süresi doldu. Oda sahibi uzatmazsa 1 dakika içinde kapanacak.");
+        }
+        false
     }
     /// Isaretleri bu bilgisayarin gosterilen ekranina cizer.
     pub fn mark(&self, who: u64, name: &str, kind: u8, (x, y): (u16, u16)) {
@@ -333,10 +424,18 @@ impl Room {
         self.veil.load(SeqCst) % 2 == 1
     }
     pub fn hide(&self, on: bool) {
+        if !on && self.over.load(SeqCst) {
+            return; // suresi dolan oda uzatilmadan yayin yapmaz
+        }
         if self.veil.try_update(SeqCst, SeqCst, |v| ((v % 2 == 1) != on).then_some(v + 1)).is_ok() {
             self.epoch.fetch_add(1, SeqCst);
             self.wipe();
         }
+    }
+    /// Serit dugmesi ve oyundaki kisayol: sure dolduysa uzatir, yoksa karartir ya da acar.
+    #[cfg_attr(any(test, feature = "onizleme"), allow(dead_code))]
+    fn quick_key(&self) {
+        if self.over().is_some() { self.extend(QUICK) } else { self.toggle_hide() }
     }
     /// Dugme ve kisayol. Baskasi gosterirken oda sahibinin ekrani zaten kapali, oyle de kalir.
     pub fn toggle_hide(&self) {
@@ -355,13 +454,180 @@ impl Room {
     pub fn asking(&self) -> Vec<(String, EndpointId, Duration)> {
         guard(&self.asking).iter().map(|a| (a.name.clone(), a.id, a.since.elapsed())).collect()
     }
+    pub fn rec_asking(&self) -> Vec<(String, EndpointId, Duration)> {
+        guard(&self.rec_asks).iter().map(|a| (a.name.clone(), a.id, a.since.elapsed())).collect()
+    }
+    /// Kayit istegine cevap.
+    pub fn allow_rec(&self, id: EndpointId, yes: bool) {
+        // Denetim ve izin tek adim: o anda Yetkiler'den kapatilan izin geri acilamaz.
+        let _gate = guard(&self.perm_gate);
+        let Some(a) = self.drop_rec_ask(|a| a.id == id) else { return };
+        let Some(m) = self.members().into_iter().find(|m| m.conn.stable_id() == a.conn) else { return };
+        // Bekledigi sirada suresi dolan ya da Yetkiler'den kapatilan istek kabul edilemez.
+        if yes && a.since.elapsed() < crate::net::ASK_FOR && !m.no_rec.load(SeqCst) {
+            self.put_rec(&m, true);
+        } else {
+            guard(&self.rec_quiet).insert(id, Instant::now() + Duration::from_secs(20));
+            m.back.send(ToViewer::RecordNo);
+        }
+    }
+    fn drop_rec_ask(&self, f: impl Fn(&Asking) -> bool) -> Option<Asking> {
+        let mut a = guard(&self.rec_asks);
+        a.iter().position(f).map(|i| a.remove(i))
+    }
+    /// Oda sahibinin gunlugune yazar (bkz. history.rs).
+    fn note(&self, who: &str, id: EndpointId, what: &str) {
+        if let Some(sh) = self.home.get().and_then(|h| h.upgrade()) {
+            sh.note(who, &id.to_z32(), format!("Oda {}: {what}", code::pretty(&self.code)));
+        }
+    }
+    pub fn voice(&self) -> Option<&Arc<Voice>> {
+        self.voice.get().map(|v| &v.0)
+    }
+    pub fn gagged(&self, id: EndpointId) -> bool {
+        guard(&self.gagged).contains(&id)
+    }
+    /// Kisinin konusmasini herkes icin kapatir / yeniden izin verir. Mikrofonunu yalnizca kendisi acar.
+    pub fn gag(&self, m: &Member, on: bool) {
+        let changed = { let mut g = guard(&self.gagged); if on { g.insert(m.id) } else { g.remove(&m.id) } };
+        if on && changed {
+            m.mic.store(false, SeqCst);
+            m.back.send(ToViewer::MicOff { by: String::new() });
+        }
+        if changed {
+            self.note(&m.name, m.id, if on { "mikrofonunu kapattın" } else { "yeniden konuşmasına izin verdin" });
+        }
+    }
+    /// Uyelerden biri `tag`in mikrofonunu kapatti. Herkes kimin yaptigini gorur.
+    /// Sure doldu: kimsenin mikrofonu acik kalmaz. Uzatilinca herkes kendisi yeniden acar.
+    fn mute_all(&self) {
+        if let Some(v) = self.voice() {
+            v.set_mic(false);
+        }
+        for m in self.members().iter().filter(|m| m.mic.swap(false, SeqCst)) {
+            m.back.send(ToViewer::MicOff { by: "Oda".into() });
+        }
+    }
+    /// Konusma su an dagitilabilir mi?
+    fn open_talk(&self) -> bool {
+        !self.stop.load(SeqCst) && !self.over.load(SeqCst)
+    }
+    fn hush(&self, by: &Member, tag: u8) {
+        let who = if tag == 0 {
+            let Some((v, name)) = self.voice.get().filter(|v| v.0.mic()) else { return };
+            v.set_mic(false);
+            name.clone()
+        } else {
+            let Some(m) = self.members().into_iter().find(|m| m.tag == tag && m.conn.stable_id() != by.conn.stable_id()) else { return };
+            if !m.mic.swap(false, SeqCst) {
+                return;
+            }
+            m.back.send(ToViewer::MicOff { by: by.name.clone() });
+            m.name.clone()
+        };
+        self.say("", &format!("{}, {who} kişisinin mikrofonunu kapattı", by.name));
+        self.note(&by.name, by.id, &format!("{who} kişisinin mikrofonunu kapattı"));
+    }
+    fn tag(&self, id: EndpointId) -> u8 {
+        let mut t = guard(&self.tags);
+        if let Some(n) = t.get(&id) {
+            return *n;
+        }
+        let here: HashSet<u8> = guard(&self.members).iter().map(|m| m.tag).collect();
+        let free = |n: &u8| !here.contains(n);
+        let n = (1..=255).filter(free).find(|n| !t.values().any(|v| v == n)).or_else(|| (1..=255).find(free)).unwrap_or(255);
+        t.retain(|_, v| *v != n);
+        t.insert(id, n);
+        n
+    }
+    /// Sesli konusma listesi: yalnizca konusmayi bilen surumler.
+    fn voices(&self) -> Vec<(u8, String, u8)> {
+        let me = self.voice.get().map(|(v, n)| (0, n.clone(), if v.mic() { MIC_ON } else { 0 }));
+        me.into_iter().chain(self.members().iter().filter(|m| m.caps & CAP_VOICE != 0)
+            .map(|m| (m.tag, m.name.clone(), if m.mic.load(SeqCst) { MIC_ON } else { 0 } | if self.gagged(m.id) { MIC_GAG } else { 0 }))).collect()
+    }
+    /// Konusma paketini konusan disindaki herkese yollar. `d`: [sira | MARK][Opus]
+    fn spread(&self, tag: u8, d: &[u8]) {
+        if !self.open_talk() {
+            return;
+        }
+        let b: bytes::Bytes = [&d[..4], &[tag], &d[4..]].concat().into();
+        for m in self.members().iter().filter(|m| m.tag != tag && m.caps & CAP_VOICE != 0) {
+            let _ = m.conn.send_datagram(b.clone());
+        }
+    }
+    /// Kayit iznini verir ya da geri alir. Odadaki herkes bilir.
+    pub fn set_rec(&self, m: &Member, on: bool) {
+        let _gate = guard(&self.perm_gate);
+        self.put_rec(m, on);
+    }
+    /// `perm_gate` kilitliyken cagrilir.
+    fn put_rec(&self, m: &Member, on: bool) {
+        guard(&self.recs).insert(m.id, on);
+        // Bu arada yeniden baglandiysa yeni kaydi da degissin.
+        self.members().iter().filter(|x| x.id == m.id && !std::ptr::eq(&***x, m)).for_each(|x| x.rec.store(on, SeqCst));
+        if m.rec.swap(on, SeqCst) != on {
+            self.note(&m.name, m.id, if on { "son 1 dakikayı kaydetme izni verdin" } else { "kayıt iznini geri aldın" });
+            self.say("", &format!("{} {}", m.name, if on { "son 1 dakikayı kaydedebilir" } else { "artık kaydedemez" }));
+        }
+    }
+    pub fn set_rec_all(&self, on: bool) {
+        let _gate = guard(&self.perm_gate);
+        if self.rec_all.swap(on, SeqCst) != on {
+            if !on {
+                let mut r = guard(&self.recs);
+                r.values_mut().for_each(|v| *v = false);
+                r.extend(guard(&self.grace).keys().map(|id| (*id, false)));
+                for m in self.members() {
+                    m.rec.store(false, SeqCst);
+                    r.insert(m.id, false);
+                }
+            }
+            self.say("", if on { "Odadakiler son 1 dakikayı kaydedebilir." } else { "Kayıt izni kapatıldı." });
+        }
+    }
+    /// Yetkiler oda acikken degisti: kisma icerdekilere ve kopup donecek olanlara da hemen uygulanir.
+    pub fn set_perms(&self, old: &HashMap<String, Perm>, now: &HashMap<String, Perm>) {
+        let _gate = guard(&self.perm_gate);
+        let of = |id: &EndpointId| { let id = id.to_z32(); (old.get(&id).copied(), now.get(&id).copied()) };
+        for (id, on) in guard(&self.recs).iter_mut() {
+            let (o, n) = of(id);
+            *on &= o == n || !narrowed(o, n);
+        }
+        for m in self.members() {
+            let (o, n) = of(&m.id);
+            self.set_perm(&m, o, n);
+        }
+    }
+    /// Engellenen cikarilir, kisilan kayit izni geri alinir.
+    /// `perm_gate` kilitliyken cagrilir.
+    fn set_perm(&self, m: &Member, old: Option<Perm>, now: Option<Perm>) {
+        if old == now {
+            return;
+        }
+        if now.is_some_and(|p| p.mode == Mode::Block) {
+            return self.kick(m.id);
+        }
+        let never = now.is_some_and(|p| p.record == Rec::Never);
+        m.no_rec.store(never, SeqCst);
+        if narrowed(old, now) {
+            self.put_rec(m, false);
+        }
+        if never && self.drop_rec_ask(|a| a.id == m.id).is_some() {
+            m.back.send(ToViewer::RecordNo);
+        }
+    }
     /// Ekran gosterme istegine cevap.
     pub fn allow(&self, sh: &Arc<Shared>, id: EndpointId, yes: bool) {
         let (show, frames) = std::sync::mpsc::sync_channel::<Video>(8);
+        let dec = crate::dec::fresh_id();
         let alive = Arc::new(AtomicBool::new(true));
         // Istegin alinmasi ve gosterimin baslamasi tek kilit altinda: vazgecme ve kopma araya giremez.
         // Kopan uyeyi gone() once listeden siler, sonra gosterimi bitirir.
         let mut s = guard(&self.stage);
+        if self.over.load(SeqCst) {
+            return; // once oda uzatilmali, istek bekler
+        }
         let ask = { let mut a = guard(&self.asking); let i = a.iter().position(|a| a.id == id); i.map(|i| a.remove(i)) };
         let Some(Asking { n, conn, .. }) = ask else { return };
         let Some(m) = self.members().into_iter().find(|m| m.conn.stable_id() == conn).filter(|_| !self.stop.load(SeqCst)) else { return };
@@ -376,14 +642,15 @@ impl Room {
         self.all_need();
         let old = s.replace(Stage {
             era: 0, n, sh: sh.clone(), id, conn, name: m.name.clone(), cursor: None, hidden: false,
-            back: m.back.clone(), show, show_need: true, alive: alive.clone(),
+            back: m.back.clone(), show, show_need: true, alive: alive.clone(), dec,
         });
         drop(s);
         if let Some(o) = old {
             self.retire(o);
         }
+        self.note(&m.name, id, "ekranını göstermesine izin verdin");
         let (sh, back) = (sh.clone(), m.back.clone());
-        std::thread::spawn(move || decode(&sh, usize::MAX, &frames, &alive, |_| back.send(ToViewer::Key(0)), |_| true));
+        std::thread::spawn(move || decode(&sh, dec, &frames, &alive, |_| back.send(ToViewer::Key(0)), |_| true));
         self.say("", &format!("{} ekranını gösteriyor", m.name));
         m.back.send(ToViewer::Present { n, on: true });
     }
@@ -412,6 +679,11 @@ impl Room {
             self.retire(o);
         }
         true
+    }
+    /// Gosterilen ekranin cozucusu takildiysa yalnizca o gosterimi bitirir.
+    fn stuck(&self) -> bool {
+        let it = guard(&self.stage).as_ref().map(|s| (s.dec, s.conn, s.n));
+        it.is_some_and(|(d, conn, n)| crate::dec::hung(d) && self.end_stage(Some((conn, Some(n)))))
     }
     fn all_need(&self) {
         guard(&self.members).iter().for_each(|m| m.need.store(true, SeqCst));
@@ -534,14 +806,22 @@ impl Room {
             }
             let (name, seen) = self.title(id, name, host, w.iter().map(|w| w.name.clone()).collect());
             w.push(Waiting { name, seen, id, since: Instant::now(), conn: me, reply: Some(reply) });
+            // Kapida zaten bekleyen varken yeniden calma: ust uste istekle rahatsiz edilmesin.
+            guard(&self.ring).get_or_insert_with(crate::sys::Ring::new);
         }
-        self.changed(sh, Ev::Ask);
+        self.changed(sh, Ev::Quiet);
         sh.nudge();
         let r = tokio::select! {
             r = timeout(Duration::from_secs(APPROVAL_SECS), answer) => r.ok().and_then(|r| r.ok()),
             _ = conn.closed() => None,
         };
-        guard(&self.waiting).retain(|w| w.conn != me);
+        {
+            let mut w = guard(&self.waiting);
+            w.retain(|w| w.conn != me);
+            if w.is_empty() {
+                *guard(&self.ring) = None;
+            }
+        }
         self.changed(sh, Ev::Quiet);
         match r {
             Some(true) => Ok(()),
@@ -584,15 +864,21 @@ impl Room {
         };
         // Ayni kisi yeni baglantiyla donmus olsa bile eski baglantinin istegi ve gosterimi biter.
         guard(&self.asking).retain(|a| a.conn != conn.stable_id());
+        guard(&self.rec_asks).retain(|a| a.conn != conn.stable_id());
         self.end_stage(Some((conn.stable_id(), None)));
         let Some(m) = m else { return false };
+        if let Some(v) = self.voice() {
+            v.keep(&self.members().iter().map(|m| m.tag).collect::<Vec<_>>());
+        }
         let kicked = guard(&self.banned).contains(&m.id);
         if cut && !kicked {
             guard(&self.grace).insert(m.id, Instant::now() + GRACE);
         }
+        let what = if kicked { "çıkarıldı" } else if cut { "bağlantısı koptu" } else { "çıktı" };
         if !self.stop.load(SeqCst) {
-            self.say("", &format!("{} {}", m.name, if kicked { "çıkarıldı" } else if cut { "bağlantısı koptu" } else { "çıktı" }));
+            self.say("", &format!("{} {what}", m.name));
         }
+        self.note(&m.name, m.id, &format!("{what} ({} kaldı)", crate::history::lasted(m.since.elapsed())));
         true
     }
 
@@ -612,19 +898,22 @@ impl Room {
         let mut s = guard(&self.strip);
         // Sayilar kilit altinda okunur: hangi is parcacigi sona kalirsa kalsin son durum gorunur.
         let (n, ask, left) = (self.members().len(), self.waiting().first().map(|w| w.0.clone()), self.left());
+        let rec = self.rec_asking().into_iter().next();
         let mut t = match ask {
             _ if self.solo && self.hidden() => "Ekranın karartıldı".to_string(),
             _ if self.solo => "Ekranını odaya gösteriyorsun".to_string(),
             Some(name) => format!("{name} girmek istiyor"),
+            None if self.over().is_some() => format!("{OVER}, oda {} sn sonra silinecek", self.over().unwrap_or(0)),
             None => match (self.asking().first(), self.presenter()) {
                 (Some(a), _) => format!("{} ekranını göstermek istiyor", a.0),
+                _ if let Some(a) = &rec => format!("{} kayıt izni istiyor", a.0),
                 (_, Some(p)) => format!("{} gösteriyor, odada {n} kişi", p.0),
                 _ if self.hidden() => format!("Ekranın karartıldı, odada {n} kişi"),
                 _ if self.lost() => "Gösterdiğin pencere kapandı, yenisini seç".to_string(),
                 _ => format!("{n} kişi izliyor"),
             },
         };
-        if left <= LAST && !self.solo {
+        if left <= LAST && !left.is_zero() && !self.solo {
             t += &format!(", {} dk kaldı", left.as_secs().div_ceil(60));
         }
         let asked = !guard(&self.waiting).is_empty();
@@ -635,15 +924,15 @@ impl Room {
             let (a, b) = (Arc::downgrade(self), Arc::downgrade(self));
             *s = Some(crate::notice::Notice::room(self.label.clone(), if self.solo { "Göstermeyi bitir" } else { "Odayı kapat" },
                 move || if let Some(r) = a.upgrade() { r.close() },
-                move || if let Some(r) = b.upgrade() { r.toggle_hide() }));
+                move || if let Some(r) = b.upgrade() { r.quick_key() }));
         }
         drop(s);
         match ev {
-            // Kapida zaten bekleyen varken yeniden calma: ust uste istekle rahatsiz edilmesin.
-            Ev::Ask if self.waiting().len() > 1 => {}
-            Ev::Ask | Ev::Warn => crate::sys::chime("SystemExclamation"),
-            Ev::In => crate::sys::chime("DeviceConnect"),
-            Ev::Out => crate::sys::chime("DeviceDisconnect"),
+            Ev::Ask => crate::sys::play(crate::sys::Tone::Ask),
+            // Surenin azaldigi sohbete de yazilir.
+            Ev::Warn => crate::sys::play(crate::sys::Tone::Message),
+            Ev::In => crate::sys::play(crate::sys::Tone::Join),
+            Ev::Out => crate::sys::play(crate::sys::Tone::Leave),
             Ev::Quiet => {}
         }
     }
@@ -662,6 +951,12 @@ pub fn open(sh: &Shared) -> Option<Arc<Room>> {
 
 /// Oda kapanana kadar surer.
 pub async fn run(sh: Arc<Shared>, room: Arc<Room>) {
+    let _ = room.home.set(Arc::downgrade(&sh));
+    let _ = room.voice.set((Voice::new({
+        let r = Arc::downgrade(&room);
+        move |p| if let Some(r) = r.upgrade() { r.spread(0, &p) }
+    }), clean_name(&sh.lock().my_name)));
+    let _quiet = room.voice().cloned().map(Closing);
     let mut note = None;
     // Kapidakiler yalnizca ortak sunucudan gorur; onaylanan dogrudan hatta gecer (bkz. fast.rs).
     let made = async {
@@ -695,22 +990,28 @@ pub async fn run(sh: Arc<Shared>, room: Arc<Room>) {
             }
             // Suresi dolan oda kendiliginden kapanir.
             let clock = async {
-                let (mut minute, mut hidden, mut warned) = (u64::MAX, (false, false, 0), false);
+                let (mut minute, mut hidden, mut warned, mut was_over) = (u64::MAX, (false, false, 0), false, false);
                 loop {
-                    let left = room.left();
-                    if left.is_zero() {
-                        room.expired.store(true, SeqCst);
+                    if room.tick() {
                         return;
                     }
+                    if room.stuck() {
+                        room.say("", "Görüntü açılamadı, gösterim bitirildi");
+                    }
+                    let (left, over) = (room.left(), room.over());
                     let last = left <= LAST;
-                    let now = if last { left.as_secs().div_ceil(60) } else { u64::MAX };
-                    if last && !warned {
+                    let now = if let Some(s) = over { 1000 + s } else if last { left.as_secs().div_ceil(60) } else { u64::MAX };
+                    if over.is_some() && !std::mem::replace(&mut was_over, over.is_some()) {
+                        room.changed(&sh, Ev::Ask);
+                        sh.nudge();
+                    } else if last && !warned {
                         room.say("", "Odanın kapanmasına 5 dakika kaldı.");
                         room.changed(&sh, Ev::Warn);
-                    } else if now != minute || hidden != (room.hidden() || room.lost(), room.presenter().is_some(), room.asking().len()) {
+                    } else if now != minute || hidden != (room.hidden() || room.lost(), room.presenter().is_some(), room.asking().len() + room.rec_asking().len()) {
                         room.changed(&sh, Ev::Quiet);
                     }
-                    (minute, hidden, warned) = (now, (room.hidden() || room.lost(), room.presenter().is_some(), room.asking().len()), last);
+                    was_over = over.is_some();
+                    (minute, hidden, warned) = (now, (room.hidden() || room.lost(), room.presenter().is_some(), room.asking().len() + room.rec_asking().len()), last);
                     tokio::time::sleep(Duration::from_millis(250)).await;
                 }
             };
@@ -727,6 +1028,7 @@ pub async fn run(sh: Arc<Shared>, room: Arc<Room>) {
                 m.conn.close(0u8.into(), why);
             }
             guard(&room.waiting).clear();
+            *guard(&room.ring) = None;
             *guard(&room.chat) = Default::default();
             room.changed(&sh, Ev::Quiet);
             // Kapanis haberi uyelere ulassin.
@@ -757,13 +1059,14 @@ async fn serve(sh: &Arc<Shared>, room: &Arc<Room>, ep: &Endpoint, fast: &Arc<cra
     };
     let accept = async {
         // Henuz girmemis baglantilar sinirli; girenler yeri bosaltir.
-        let slots = Arc::new(tokio::sync::Semaphore::new(8));
+        let (slots, lobby) = (Arc::new(tokio::sync::Semaphore::new(32)), crate::safe::Lobby::default());
         while let Some(inc) = ep.accept().await {
             let Ok(slot) = slots.clone().try_acquire_owned() else { inc.refuse(); continue };
-            let (sh, room, fast) = (sh.clone(), room.clone(), fast.clone());
+            let (sh, room, fast, lobby) = (sh.clone(), room.clone(), fast.clone(), lobby.clone());
             tokio::spawn(async move {
-                if let Ok(Ok(door)) = timeout(Duration::from_secs(15), async { inc.await }).await {
-                    let come = enter(&sh, &room, &fast, &door).await;
+                if let Ok(Ok(door)) = timeout(Duration::from_secs(10), async { inc.await }).await {
+                    let seat = lobby.sit(&door);
+                    let come = enter(&sh, &room, &fast, &door, seat).await;
                     door.close(0u8.into(), b"bitti");
                     let Ok(Some(come)) = come else { return };
                     let conn = come.conn.clone();
@@ -782,11 +1085,17 @@ async fn serve(sh: &Arc<Shared>, room: &Arc<Room>, ep: &Endpoint, fast: &Arc<cra
     tokio::join!(publish, accept);
 }
 
+/// Kayit izni daraldi mi?
+fn narrowed(old: Option<Perm>, now: Option<Perm>) -> bool {
+    let rec = |p: Option<Perm>| p.map(|p| p.record).unwrap_or_default();
+    rec(now) < rec(old) || now.is_some_and(|p| p.record == Rec::Never)
+}
+
 /// Onaylanip dogrudan hatta gecmis kisi.
-struct Come { conn: Connection, tx: SendStream, rx: RecvStream, id: EndpointId, name: String, my: String, code: String, resume: bool, back: bool }
+struct Come { conn: Connection, tx: SendStream, rx: RecvStream, id: EndpointId, name: String, my: String, code: String, resume: bool, back: bool, caps: u8 }
 
 /// Kapida: denetim, onay, tasinma. None: geri cevrildi.
-async fn enter(sh: &Arc<Shared>, room: &Arc<Room>, fast: &crate::fast::Fast, door: &Connection) -> Result<Option<Come>> {
+async fn enter(sh: &Arc<Shared>, room: &Arc<Room>, fast: &crate::fast::Fast, door: &Connection, seat: crate::safe::Seat) -> Result<Option<Come>> {
     let (mut tx, mut rx) = timeout(Duration::from_secs(10), door.accept_bi()).await??;
     let ToHost::Hello { name, code, resume, fast: theirs, .. } = timeout(Duration::from_secs(10), recv_max(&mut rx, MAX_HELLO)).await?? else {
         bail!("beklenmeyen mesaj");
@@ -795,36 +1104,50 @@ async fn enter(sh: &Arc<Shared>, room: &Arc<Room>, fast: &crate::fast::Fast, doo
     let my = clean_name(&sh.lock().my_name);
     // Listendeki biri baska ad yazsa da oda onu senin bildigin adla gorur.
     let name = { let (s, n) = (sh.lock(), clean_name(&name)); s.known.get(&id.to_z32()).filter(|k| !same_nick(&k.name, &n)).map_or(n, |k| clean_name(&k.name)) };
+    if sh.lock().known.get(&id.to_z32()).is_some_and(|k| k.perm.mode == Mode::Block) {
+        return reject(&mut tx, door, "Karşı taraf bağlantını kabul etmiyor.").await.map(|_| None);
+    }
     let first = { let all = room.members(); room.check(&all, id, &code, resume, false) };
     let back = match first {
         Ok(b) => b,
         Err(why) => return reject(&mut tx, door, why).await.map(|_| None),
     };
+    drop(seat); // numarayi biliyor: artik oda sahibi karar verir
     if !back && let Err(why) = room.ask(sh, door, &name, &my).await {
         return reject(&mut tx, door, if room.stop.load(SeqCst) { "Oda kapandı." } else { why }).await.map(|_| None);
     }
-    let (conn, tx, rx) = fast.invite(door, &mut tx, theirs).await?;
-    Ok(Some(Come { conn, tx, rx, id, name, my, code, resume, back }))
+    let (conn, tx, rx, caps) = fast.invite(door, &mut tx, theirs).await?;
+    Ok(Some(Come { caps, conn, tx, rx, id, name, my, code, resume, back }))
 }
 
 async fn member(sh: &Arc<Shared>, room: &Arc<Room>, come: Come, slot: tokio::sync::OwnedSemaphorePermit) -> Result<()> {
-    let Come { conn, mut tx, mut rx, id, name, my, code, resume, back } = come;
+    let Come { caps, conn, mut tx, mut rx, id, name, my, code, resume, back } = come;
     let conn = &conn;
     let mut snd = room.sound.load(SeqCst);
     let (ftx, mut frx) = mpsc::channel::<Packet>(HARD as usize);
     let (order, mut orders) = mpsc::channel::<ToViewer>(256);
+    let perm_now = || sh.lock().known.get(&id.to_z32()).map(|k| k.perm);
+    let tag = room.tag(id);
+    // Yetki okunmasi ile listeye girme arasinda izin degisemez; sonrasini `set_perms` uygular.
+    let gate = guard(&room.perm_gate);
+    let (perm, never) = { let p = perm_now(); (p, p.is_some_and(|p| p.record == Rec::Never)) };
+    let barred = perm.is_some_and(|p| p.mode == Mode::Block);
     let me = Member {
+        rec: (!never && guard(&room.recs).get(&id).copied().unwrap_or(perm.is_some_and(|p| p.record == Rec::Allow))).into(), no_rec: never.into(), caps, tag, mic: false.into(), since: Instant::now(),
         name, id, conn: conn.clone(), low: false.into(), fit: Mutex::new(Fit::new()), rate: Mutex::new(Rate::new(Instant::now())),
         flow: Flow::default(), seq: 0.into(), queued: 0.into(), need: true.into(), hears: false.into(), tx: ftx, back: Back { tx: order, conn: conn.clone() },
     };
-    let me = match room.join(me, &my, &code, resume, !back) {
+    let me = if barred { Err("Karşı taraf bağlantını kabul etmiyor.") } else { room.join(me, &my, &code, resume, !back) };
+    drop(gate);
+    let me = match me {
         Ok(m) => m,
         Err(why) => return reject(&mut tx, conn, why).await,
     };
     // Yeni gelen, kendinden once yazilanlari gormez.
     let mut next = guard(&room.chat).0;
     room.say("", &format!("{} {}", me.name, if back { "geri döndü" } else { "girdi" }));
-    timeout(Duration::from_secs(10), send(&mut tx, &ToViewer::Accepted { name: my, control: false, sound: snd, clip: false, monitors: 1 })).await??;
+    room.note(&me.name, id, if back { "geri döndü" } else { "onayınla girdi" });
+    timeout(Duration::from_secs(10), send_caps(&mut tx, &ToViewer::Accepted { name: my, control: false, sound: snd, clip: false, monitors: 1 })).await??;
     drop(slot);
     room.changed(sh, Ev::In);
 
@@ -837,9 +1160,31 @@ async fn member(sh: &Arc<Shared>, room: &Arc<Room>, come: Come, slot: tokio::syn
         }
         Ok::<_, anyhow::Error>(())
     };
+    // Kayit iznini yalnizca `status` soyler: siraya girmis eski bir "evet" geri alinmis izni acamaz.
+    let tell_rec = AtomicBool::new(false);
     let status = async {
-        let (mut cur, mut info, mut load, mut turn) = (None, None, Cost::default(), 0u32);
+        let (mut cur, mut info, mut load, mut turn, mut rec, mut talk) = (None, None, Cost::default(), 0u32, false, vec![]);
         loop {
+            // Gosteren baskasiysa kayit izni gecmez: o izin vermedi.
+            let other = room.presenter().is_some();
+            let now = caps & CAP_ASK != 0 && !other && !me.no_rec.load(SeqCst) && (me.rec.load(SeqCst) || room.rec_all.load(SeqCst));
+            if now != rec || tell_rec.swap(false, SeqCst) {
+                rec = now;
+                send(&mut tx, &ToViewer::Record(rec)).await?;
+            }
+            let mine = conn.stable_id();
+            if rec {
+                room.drop_rec_ask(|a| a.conn == mine);
+            } else if room.drop_rec_ask(|a| a.conn == mine && (other || a.since.elapsed() > crate::net::ASK_FOR)).is_some() {
+                send(&mut tx, &ToViewer::RecordNo).await?;
+            }
+            if caps & CAP_VOICE != 0 && turn % 5 == 0 {
+                let now = room.voices();
+                if now != talk {
+                    talk = now;
+                    send(&mut tx, &ToViewer::Voices { you: me.tag, list: talk.clone() }).await?;
+                }
+            }
             let era = room.era(); // once nesil, sonra durum
             let stage = guard(&room.stage).as_ref().map(|s| (s.id, s.name.clone(), s.hidden, s.cursor));
             let p = match &stage {
@@ -920,6 +1265,7 @@ async fn member(sh: &Arc<Shared>, room: &Arc<Room>, come: Come, slot: tokio::syn
                 ToHost::Chat(t) => {
                     if pace.ok() {
                         room.say(&me.name, &t);
+                        crate::sys::play(crate::sys::Tone::Message);
                         sh.repaint();
                     }
                 }
@@ -946,6 +1292,42 @@ async fn member(sh: &Arc<Shared>, room: &Arc<Room>, come: Come, slot: tokio::syn
                     }
                     room.changed(sh, Ev::Ask);
                     sh.nudge();
+                }
+                ToHost::Mic(on) => {
+                    let gag = room.gagged(id);
+                    let ok = !gag && room.open_talk();
+                    me.mic.store(on && ok, SeqCst);
+                    // Tam bu sirada sure dolmus ya da sahibi kapatmis olabilir; son soz onlarindir.
+                    let ok = ok && if !room.gagged(id) && room.open_talk() { true } else { me.mic.store(false, SeqCst); false };
+                    if on && !ok && pace.ok() {
+                        me.back.send(ToViewer::MicOff { by: if gag { String::new() } else { "Oda".into() } });
+                    }
+                    sh.repaint();
+                }
+                ToHost::Hush(tag) => if pace.ok() {
+                    room.hush(&me, tag);
+                    sh.repaint();
+                },
+                ToHost::AskRecord => {
+                    let quiet = guard(&room.rec_quiet).get(&id).is_some_and(|t| *t > Instant::now());
+                    if me.no_rec.load(SeqCst) || room.presenter().is_some() {
+                        me.back.send(ToViewer::RecordNo);
+                    } else if me.rec.load(SeqCst) || room.rec_all.load(SeqCst) {
+                        tell_rec.store(true, SeqCst);
+                    } else if quiet {
+                        me.back.send(ToViewer::RecordNo);
+                    } else {
+                        {
+                            let (mut a, c) = (guard(&room.rec_asks), conn.stable_id());
+                            if a.iter().any(|a| a.conn == c) {
+                                continue;
+                            }
+                            a.push(Asking { n: 0, conn: c, id, name: me.name.clone(), since: Instant::now() });
+                        }
+                        guard(&room.rec_quiet).insert(id, Instant::now() + Duration::from_secs(10));
+                        room.changed(sh, Ev::Ask);
+                        sh.nudge();
+                    }
                 }
                 ToHost::Ask { n, on: false } => {
                     {
@@ -976,11 +1358,28 @@ async fn member(sh: &Arc<Shared>, room: &Arc<Room>, come: Come, slot: tokio::syn
         #[allow(unreachable_code)]
         Ok::<_, anyhow::Error>(())
     };
-    tokio::select! { r = video => r, r = status => r, r = reader => r, r = stage_in => r, _ = conn.closed() => Ok(()) }
+    // Konusmasi once buraya gelir, izni varsa dagitilir.
+    let ears = async {
+        let mut pace = Pace::voice();
+        loop {
+            let d = conn.read_datagram().await?;
+            if d.len() < 5 || d.len() > voice::MAX || d[3] & 0x80 == 0 || !pace.ok() || !me.mic.load(SeqCst) || room.gagged(id) || !room.open_talk() {
+                continue;
+            }
+            room.spread(me.tag, &d);
+            if let Some(v) = room.voice() {
+                v.heard(me.tag, u32::from_le_bytes(d[..4].try_into()?), &d[4..]);
+            }
+        }
+        #[allow(unreachable_code)]
+        Ok::<_, anyhow::Error>(())
+    };
+    tokio::select! { r = video => r, r = status => r, r = reader => r, r = ears => r, r = stage_in => r, _ = conn.closed() => Ok(()) }
 }
 
 /// Uyelerin hizina bakar, yetismeyeni kucuk goruntuye alir. Ortak hiz icin carpan doner.
-fn tune(all: &[&Arc<Member>], bps: u32, fixed: bool) -> Option<f32> {
+/// `first`: oda tam boydayken biri ilk kez yetisemezse kucuk goruntuye dusurulmez, true yazilir ve oda 720p'ye iner.
+fn tune(all: &[&Arc<Member>], bps: u32, fixed: bool, mut first: Option<&mut bool>) -> Option<f32> {
     let now = Instant::now();
     let ks: Vec<_> = all.iter().filter(|m| m.flow.delay() > 0)
         .map(|m| { let r = is_relay(&m.conn); (m, r, guard(&m.rate).tick(now, m.flow.delay(), r)) }).collect();
@@ -991,6 +1390,10 @@ fn tune(all: &[&Arc<Member>], bps: u32, fixed: bool) -> Option<f32> {
     for (m, relay, k) in ks.iter().filter(|_| !fixed) {
         let mut f = guard(&m.fit);
         if f.tick(*k, *relay, fine || bps <= 1_200_000) {
+            if f.low && !relay && f.wait == Fit::new().wait && let Some(x) = first.as_deref_mut() {
+                (f.low, f.bad, *x) = (false, 0, true);
+                continue;
+            }
             m.need.store(true, SeqCst);
             m.low.store(f.low, SeqCst);
         }
@@ -1044,7 +1447,7 @@ impl Present {
             let (tx, rx) = mpsc::channel(HARD as usize);
             let m = Member {
                 name: String::new(), id: conn.remote_id(), conn: conn.clone(), low: low.into(), fit: Mutex::new(Fit::new()), rate: Mutex::new(Rate::new(Instant::now())),
-                flow: Flow::default(), seq: 0.into(), queued: 0.into(), need: true.into(), hears: false.into(), tx, back: Back { tx: mpsc::channel(1).0, conn: conn.clone() },
+                flow: Flow::default(), seq: 0.into(), queued: 0.into(), need: true.into(), hears: false.into(), rec: false.into(), no_rec: true.into(), caps: 0, tag: 0, mic: false.into(), since: Instant::now(), tx, back: Back { tx: mpsc::channel(1).0, conn: conn.clone() },
             };
             (Arc::new(m), rx)
         };
@@ -1130,11 +1533,21 @@ impl Present {
     }
 }
 
+/// Deneme: karelerin suresi nereye gidiyor (us): bekletme, yakalama, sikistirma, kare sayisi, bos tur.
+#[cfg(test)]
+static SPENT: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
+#[cfg(test)]
+fn spent(i: usize, d: Duration) {
+    SPENT[i].fetch_add(d.as_micros() as u64, SeqCst);
+}
+
 /// Yakala, sikistir, dagit.
 fn stream(room: &Room) -> Result<()> {
     let (mut cap, mut hi, mut lo) = (None::<capture::Capturer>, None::<AnyEnc>, None::<(Enc, usize, usize, bool)>);
     let (mut hw_ok, mut slow, mut fps, mut settle) = (true, false, codec::FPS, 0u32);
-    let (mut motion, mut load, mut small) = (Motion::new(), Load::new(), vec![]);
+    let (mut motion, mut load, mut small, mut beat) = (Motion::new(), Load::new(), vec![], Beat::new());
+    // Yayin: ekran karti varsa hareketli goruntu de tam boydur; hat dar gelirse 720p'ye inilir, acilinca geri cikilir.
+    let (mut lean, mut lean_at, mut hold_off) = (false, Instant::now(), 12);
     let (mut set, mut seen) = ((0, u8::MAX, false), None);
     let long_ago = Instant::now() - Duration::from_secs(5);
     let mut last_look = Instant::now();
@@ -1171,7 +1584,7 @@ fn stream(room: &Room) -> Result<()> {
                 last_rate = Instant::now();
                 let others: Vec<_> = lows.iter().chain(&highs).copied().collect();
                 // Dagitimla ayni kilit: katman degisirken eski katmanin karesi araya girmesin.
-                let k = { let _s = guard(&room.stage); tune(&others, want, false).unwrap_or(1.0) };
+                let k = { let _s = guard(&room.stage); tune(&others, want, false, None).unwrap_or(1.0) };
                 if highs.is_empty() {
                     want = codec::HW_MAX_BPS / 2; // buyuk goruntuyu yalnizca oda sahibi izliyor
                 }
@@ -1212,7 +1625,7 @@ fn stream(room: &Room) -> Result<()> {
         let (lows, highs): (Vec<_>, Vec<_>) = all.iter().partition(|m| m.low.load(SeqCst));
         if cap.is_none() {
             let ms = capture::monitors_now();
-            let size = if set.1 == 2 || (set.1 == 0 && motion.on) { (1280, 800) } else { (1920, 1200) };
+            let size = if set.1 == 2 || (set.1 == 0 && motion.on && (!hw_ok || slow || lean)) { (1280, 800) } else { (1920, 1200) };
             seen = room.screen(&ms).filter(|m| m.id == set.0);
             match seen.ok_or_else(|| anyhow!("ekran yok")).and_then(|m| capture::Capturer::new(m, size)) {
                 Ok(c) => cap = Some(c),
@@ -1253,7 +1666,16 @@ fn stream(room: &Room) -> Result<()> {
             }
         }
         let blocked = if hold { Duration::ZERO } else { waiting.take().map_or(Duration::ZERO, |t| t.elapsed()) };
-        let fresh = match c.grab(50) {
+        #[cfg(test)]
+        let t_grab = Instant::now();
+        let got = c.grab(50);
+        #[cfg(test)]
+        {
+            spent(0, blocked);
+            spent(1, t_grab.elapsed());
+            spent(if matches!(got, Ok(true)) { 3 } else { 4 }, Duration::from_micros(1));
+        }
+        let fresh = match got {
             Ok(true) => { settle = 20; true }
             Ok(false) if !c.has() => continue,
             Ok(false) if settle > 0 => { settle -= !hold as u32; false }
@@ -1280,11 +1702,13 @@ fn stream(room: &Room) -> Result<()> {
             let data = match enc.encode_shot(c) {
                 Ok(d) => d,
                 Err(_) if enc.is_hw() => {
-                    (hw_ok, hi) = (false, None);
+                    (hw_ok, hi, cap) = (false, None, None);
                     continue;
                 }
                 Err(e) => return Err(e),
             };
+            #[cfg(test)]
+            spent(2, t.elapsed());
             smooth(&room.load.1, t.elapsed().as_millis());
             room.load.0.store(enc.is_hw(), SeqCst);
             if fresh {
@@ -1343,24 +1767,37 @@ fn stream(room: &Room) -> Result<()> {
         if last_rate.elapsed() > TICK {
             last_rate = Instant::now();
             let bps = hi.as_ref().map_or(0, |e| e.bitrate());
+            let full = set.1 == 0 && motion.on && !lean && !slow && c.w > 1280 && hi.as_ref().is_some_and(|e| e.is_hw());
+            let mut soften = false;
             let k = {
                 // Tam bu sirada baskasi gostermeye basladiysa hizini o dal yonetir.
                 let s = guard(&room.stage);
                 if s.is_some() {
                     continue;
                 }
-                tune(&all.iter().collect::<Vec<_>>(), bps, room.solo)
+                tune(&all.iter().collect::<Vec<_>>(), bps, room.solo, full.then_some(&mut soften))
             };
+            if soften {
+                (lean, lean_at, cap) = (true, Instant::now(), None);
+                continue;
+            }
             if let (Some(enc), Some(k)) = (hi.as_mut(), k) {
-                let max = (UPLOAD / all.len() as u32).min(if enc.is_hw() { codec::HW_MAX_BPS } else { codec::MAX_BPS }).min(room.cap.load(SeqCst));
+                let max = (UPLOAD / all.len() as u32).min(if enc.is_hw() { codec::WATCH_MAX_BPS } else { codec::MAX_BPS }).min(room.cap.load(SeqCst));
                 if (k != 1.0 || bps > max) && !enc.set_bitrate(((bps as f32 * k) as u32).min(max)) {
                     cap = None;
                 }
-                room.bps.store(enc.bitrate(), SeqCst);
+                let b = enc.bitrate();
+                room.bps.store(b, SeqCst);
+                let turn = if lean { b > 7_500_000.min(max / 10 * 9) } else { b < 3_500_000.min(max / 10 * 9) };
+                if set.1 == 0 && motion.on && enc.is_hw() && !slow && turn && lean_at.elapsed() > Duration::from_secs(hold_off) {
+                    if lean {
+                        hold_off = (hold_off * 2).min(120);
+                    }
+                    (lean, lean_at, cap) = (!lean, Instant::now(), None);
+                }
             }
         }
-        let pace = if hi.is_some() { fps } else { low_fps };
-        std::thread::sleep(Duration::from_secs_f32(1.0 / pace).saturating_sub(start.elapsed()));
+        beat.wait(if hi.is_some() { fps } else { low_fps });
     }
     Ok(())
 }
@@ -1582,20 +2019,256 @@ mod tests {
 
         // Uzatma yalnizca son bes dakikada; suresi dolunca oda silinir.
         let before = room.left();
-        room.extend();
+        room.extend(60);
         assert!(room.left() <= before);
         *guard(&room.ends) = Instant::now() + Duration::from_secs(200);
-        room.extend();
+        room.extend(60);
         assert!(room.left() > Duration::from_secs(3700));
         let t = enter();
         until("son giris", 25, asks).await;
         room.answer(ep.id(), true);
         until("icerde", 10, sees).await;
         *guard(&room.ends) = Instant::now() + Duration::from_secs(1);
-        timeout(Duration::from_secs(8), task).await.expect("suresi doldu ama kapanmadi").unwrap();
+        timeout(Duration::from_secs(12), task).await.expect("suresi doldu ama kapanmadi").unwrap();
         t.await.unwrap();
         assert_eq!(g.lock().view_msg.as_deref(), Some("Odanın süresi doldu."));
         assert!(h.lock().room.is_none() && h.lock().room_note.is_some() && room.lines().is_empty());
+    }
+
+    /// Sure dolunca yayin durur, uzatinca surer. Kayit izni kisi kisi ve toplu; baskasinin ekrani kaydedilmez.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn room_time_and_recording() {
+        crate::dpi_aware();
+        let (h, _he) = peer("Ev").await;
+        let room = open(&h).unwrap();
+        room.set_life(15);
+        assert!((890..=900).contains(&room.left().as_secs()) && !room.may_extend());
+        let task = tokio::spawn(run(h.clone(), room.clone()));
+        until("oda hazir", 25, || room.ready.load(SeqCst)).await;
+        doorman(&room);
+        let (g, ep) = peer("Ali").await;
+        let t = tokio::spawn(view(g.clone(), ep.clone(), Target::Code(room.code.clone()), String::new()));
+        until("goruyor", 30, || g.frames.load(SeqCst) > 0).await;
+        let state = || { let s = g.lock(); let v = s.view.as_ref().unwrap(); (v.record, v.asked, v.room.as_ref().unwrap().left, v.room.as_ref().unwrap().hidden) };
+        let id = ep.id();
+
+        // Kayit: istek, ret, ust uste istek, izin, geri alma.
+        let ask = || { let mut s = g.lock(); let v = s.view.as_mut().unwrap(); v.asked = Asked::Waiting; v.tx.send(ToHost::AskRecord).unwrap() };
+        let waits = || room.rec_asking().len() == 1;
+        g.reel_start();
+        assert!(!g.reel.on(), "izinsiz kayit");
+        ask();
+        until("kayit istegi", 5, waits).await;
+        room.allow_rec(id, false);
+        until("ret", 5, || matches!(state().1, Asked::Refused(_))).await;
+        ask();
+        until("sessiz ret", 5, || matches!(state().1, Asked::Refused(_))).await;
+        assert!(!waits());
+        guard(&room.rec_quiet).clear();
+        ask();
+        until("yeniden istek", 5, waits).await;
+        room.allow_rec(id, true);
+        until("kayit basladi", 5, || state().0 && g.reel.on()).await;
+        until("goruntu birikti", 10, || g.reel.look().seconds >= 1).await;
+        room.set_rec(&room.members()[0], false);
+        until("geri alindi, silindi", 5, || !state().0 && !g.reel.on() && g.reel.look().seconds == 0).await;
+        room.set_rec_all(true);
+        until("herkese acik", 5, || state().0).await;
+
+        // Ekranini baskasi gosterirken oda sahibinin izni gecmez.
+        let (b, be) = peer("Banu").await;
+        tokio::spawn(view(b.clone(), be.clone(), Target::Code(room.code.clone()), String::new()));
+        until("Banu goruyor", 30, || b.frames.load(SeqCst) > 0).await;
+        g.reel_start();
+        assert!(g.reel.on());
+        {
+            let mut s = b.lock();
+            let v = s.view.as_mut().unwrap();
+            let w = Wish::new(capture::monitors()[0].id);
+            v.tx.send(ToHost::Ask { n: w.n, on: true }).unwrap();
+            v.room.as_mut().unwrap().wish = Some(w);
+        }
+        until("Banu istiyor", 5, || !room.asking().is_empty()).await;
+        room.allow(&h, be.id(), true);
+        until("Banu gosteriyor, kayit durdu", 10, || !state().0 && !g.reel.on()).await;
+        ask();
+        until("o sirada istek geri", 5, || matches!(state().1, Asked::Refused(_))).await;
+        assert!(!waits());
+        room.end_stage(None);
+        room.hide(false);
+
+        // Sure doldu: goruntu durur, gosterme istegi ve acma dugmesi ise yaramaz.
+        until("yeniden goruyor", 10, || !state().3).await;
+        *guard(&room.ends) = Instant::now();
+        until("sure doldu", 5, || room.over().is_some() && state().3 && state().2 == 0).await;
+        room.toggle_hide();
+        assert!(room.hidden(), "suresi dolan oda yayin yapti");
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let (n, m) = (g.frames.load(SeqCst), room.members().into_iter().find(|m| m.id == id).unwrap());
+        let seq = m.seq.load(SeqCst);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!((g.frames.load(SeqCst), m.seq.load(SeqCst)), (n, seq), "sure dolunca kare gitti");
+        room.extend(30);
+        assert!(room.over().is_none() && !room.hidden() && (1790..=1800).contains(&room.left().as_secs()));
+        until("uzatinca goruntu dondu", 10, || m.flow.acked() > seq && !state().3).await;
+        // Kendisi karartmissa uzatinca acilmaz.
+        room.hide(true);
+        *guard(&room.ends) = Instant::now();
+        until("yine doldu", 5, || room.over().is_some()).await;
+        room.extend(15);
+        assert!(room.hidden(), "sahibinin karartmasi acildi");
+        *guard(&room.ends) = Instant::now();
+        timeout(Duration::from_secs(12), task).await.expect("uzatilmayan oda kapanmadi").unwrap();
+        t.await.unwrap();
+        room.extend(60);
+        assert!(h.lock().room.is_none() && g.lock().view_msg.as_deref() == Some("Odanın süresi doldu."));
+    }
+
+    /// Konusma oda sahibinden gecer: kapali mikrofon, susturulan ve kurala uymayan paket dagitilmaz.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn room_talk() {
+        crate::dpi_aware();
+        let (h, _he) = peer("Ev").await;
+        let room = open(&h).unwrap();
+        let task = tokio::spawn(run(h.clone(), room.clone()));
+        until("oda hazir", 25, || room.ready.load(SeqCst)).await;
+        doorman(&room);
+        let (a, ae) = peer("Ali").await;
+        let (b, be) = peer("Banu").await;
+        for (s, e) in [(&a, &ae), (&b, &be)] {
+            tokio::spawn(view(s.clone(), e.clone(), Target::Code(room.code.clone()), String::new()));
+        }
+        let list = |s: &Arc<Shared>| s.lock().view.as_ref().and_then(|v| v.room.as_ref().map(|r| (r.you, r.voices.clone()))).unwrap_or_default();
+        until("liste", 30, || list(&a).1.len() == 3 && list(&b).1.len() == 3).await;
+        let voice = |s: &Arc<Shared>| s.lock().view.as_ref().unwrap().voice.clone().unwrap();
+        let (va, vb, vh) = (voice(&a), voice(&b), room.voice().unwrap().clone());
+        let (ta, tb) = (list(&a).0, list(&b).0);
+        assert!(ta != 0 && tb != 0 && ta != tb && list(&b).1[0].1 == "Ev");
+        let bits = |s: &Arc<Shared>, t: u8| list(s).1.iter().find(|l| l.0 == t).map(|l| l.2);
+        let mic = |s: &Arc<Shared>, on: bool| { voice(s).set_mic(on); s.lock().view.as_ref().unwrap().tx.send(ToHost::Mic(on)).unwrap() };
+        // Gercek mikrofon acilmaz: paketler elle yollanir.
+        let speak = |s: &Arc<Shared>, len: usize| { let mut d = vec![1u8; len]; d[3] = 0x80; let _ = s.lock().view.as_ref().unwrap().conn.send_datagram(d.into()); };
+        let hears = async |v: &Arc<Voice>, t: u8, from: &Arc<Shared>, len: usize| {
+            tokio::time::sleep(Duration::from_millis(400)).await; // onceki ses unutulsun
+            for _ in 0..10 { speak(from, len); tokio::time::sleep(Duration::from_millis(20)).await; }
+            v.talking(t)
+        };
+        assert!(!hears(&vb, ta, &a, 60).await && !vh.talking(ta), "mikrofonu kapaliyken duyuldu");
+        mic(&a, true);
+        until("Ali mikrofonu acti", 5, || bits(&b, ta) == Some(MIC_ON) && room.members().iter().any(|m| m.tag == ta && m.mic.load(SeqCst))).await;
+        assert!(hears(&vb, ta, &a, 60).await && vh.talking(ta) && !va.talking(ta), "duyulmadi ya da kendine dondu");
+        assert!(!hears(&vb, ta, &a, voice::MAX + 1).await, "buyuk paket dagitildi");
+        // Banu, Ali'nin mikrofonunu kapatir; Ali yeniden acabilir.
+        b.lock().view.as_ref().unwrap().tx.send(ToHost::Hush(ta)).unwrap();
+        until("Ali'nin mikrofonu kapandi", 5, || !va.mic() && bits(&b, ta) == Some(0)).await;
+        assert!(room.lines().iter().any(|l| l.0.is_empty() && l.1.contains("Banu, Ali kişisinin mikrofonunu kapattı")));
+        assert!(!hears(&vb, ta, &a, 60).await);
+        mic(&a, true);
+        until("yeniden acti", 5, || bits(&b, ta) == Some(MIC_ON)).await;
+        // Oda sahibi kapatirsa acamaz; cikip girse de surer.
+        let m = || room.members().into_iter().find(|m| m.tag == ta);
+        room.gag(&m().unwrap(), true);
+        until("oda sahibi kapatti", 5, || !va.mic() && bits(&a, ta) == Some(MIC_GAG)).await;
+        mic(&a, true);
+        assert!(!hears(&vb, ta, &a, 60).await && bits(&b, ta) == Some(MIC_GAG), "susturulan konustu");
+        room.gag(&m().unwrap(), false);
+        until("izin geri geldi", 5, || bits(&a, ta) == Some(0)).await;
+        // Oda sahibinin sesi herkese; biri onun mikrofonunu da kapatabilir.
+        vh.set_mic(true);
+        until("oda sahibi acti", 5, || bits(&a, 0) == Some(MIC_ON)).await;
+        room.spread(0, &[1, 0, 0, 0x80, 7, 7, 7]);
+        until("herkes duydu", 3, || va.talking(0) && vb.talking(0)).await;
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        b.lock().view.as_ref().unwrap().tx.send(ToHost::Hush(0)).unwrap();
+        until("oda sahibininki kapandi", 5, || !vh.mic()).await;
+        // Mikrofonu kapatilmis birininki acilmis olsa bile kendiliginden kapanir.
+        room.gag(&m().unwrap(), true);
+        until("yeniden susturuldu", 5, || bits(&a, ta) == Some(MIC_GAG)).await;
+        mic(&a, true);
+        until("acik kalmadi", 5, || !va.mic()).await;
+        room.gag(&m().unwrap(), false);
+        // Sure dolunca kimsenin mikrofonu acik kalmaz, ses dagitilmaz, acilamaz.
+        mic(&a, true);
+        vh.set_mic(true);
+        until("ikisi de acik", 5, || bits(&b, ta) == Some(MIC_ON) && bits(&b, 0) == Some(MIC_ON)).await;
+        *guard(&room.ends) = Instant::now();
+        until("sure dolunca sustu", 5, || room.over().is_some() && !vh.mic() && !va.mic()).await;
+        mic(&a, true);
+        until("sure dolmusken acilamadi", 5, || !va.mic()).await;
+        assert!(!hears(&vb, ta, &a, 60).await, "sure dolunca ses gitti");
+        room.spread(0, &[9, 0, 0, 0x80, 7, 7, 7]);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!vb.talking(0));
+        room.extend(QUICK);
+        until("uzatildi", 5, || room.over().is_none()).await;
+        assert!(!vh.mic() && !va.mic(), "uzatinca mikrofon kendiliginden acildi");
+        // Yetkiler oda acikken kapatilirsa kayit izni hemen kalkar, geri verilemez; engellenen cikarilir.
+        let rec = |s: &Arc<Shared>| s.lock().view.as_ref().is_some_and(|v| v.record);
+        let id = m().unwrap().id.to_z32();
+        room.set_rec(&m().unwrap(), true);
+        until("kayit izni geldi", 5, || rec(&a)).await;
+        let perm = |mode, record| HashMap::from([(id.clone(), Perm { mode, record, ..Default::default() })]);
+        let (none, never, block) = (HashMap::new(), perm(Mode::Ask, Rec::Never), perm(Mode::Block, Rec::Never));
+        room.set_perms(&none, &never);
+        until("kayit izni kalkti", 5, || !rec(&a)).await;
+        room.set_rec_all(true);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(rec(&b) && !rec(&a), "kapali kisi herkes izniyle kaydedebildi");
+        // Kopup donecek birinin izni de yokken geri alinir.
+        let away = SecretKey::generate().public();
+        guard(&room.recs).insert(away, true);
+        let p = |record| HashMap::from([(away.to_z32(), Perm { record, ..Default::default() })]);
+        room.set_perms(&p(Rec::Allow), &p(Rec::Ask));
+        assert_eq!(guard(&room.recs).get(&away), Some(&false));
+        room.set_perms(&never, &block);
+        until("engellenen cikti", 5, || m().is_none()).await;
+        room.close();
+        timeout(Duration::from_secs(10), task).await.unwrap().unwrap();
+        vh.set_mic(true);
+        assert!(!vh.mic(), "oda bitince mikrofon acilabildi");
+        until("izleyen de birakti", 5, || { va.set_mic(true); !va.mic() }).await;
+    }
+
+    /// Tek izleyicide akicilik: kare/sn, kareler arasi bosluk (en kotu %5), boy ve hiz. Ekranda hareket olmali.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn room_smoothness() {
+        crate::dpi_aware();
+        let (h, _he) = peer("Ev").await;
+        let room = open(&h).unwrap();
+        tokio::spawn(run(h.clone(), room.clone()));
+        until("oda hazir", 25, || room.ready.load(SeqCst)).await;
+        doorman(&room);
+        let (g, ep) = peer("Ali").await;
+        tokio::spawn(view(g.clone(), ep.clone(), Target::Code(room.code.clone()), String::new()));
+        until("goruyor", 30, || g.frames.load(SeqCst) > 0).await;
+        tokio::time::sleep(Duration::from_secs(12)).await;
+        SPENT.iter().chain([&capture::UPDATES]).for_each(|a| a.store(0, SeqCst));
+        let (g2, r2) = (g.clone(), room.clone());
+        let (gaps, mb, sent) = tokio::task::spawn_blocking(move || {
+            let (t, b, sent) = (Instant::now(), g2.bytes.load(SeqCst), r2.members()[0].seq.load(SeqCst));
+            let (mut n, mut last, mut gaps) = (g2.frames.load(SeqCst), Instant::now(), vec![]);
+            while t.elapsed() < Duration::from_secs(8) {
+                let now = g2.frames.load(SeqCst);
+                if now != n {
+                    gaps.push(last.elapsed().as_secs_f32() * 1000.0);
+                    (n, last) = (now, Instant::now());
+                }
+                std::thread::sleep(Duration::from_micros(300));
+            }
+            (gaps, (g2.bytes.load(SeqCst) - b) as f32 * 8.0 / 8e6, (r2.members()[0].seq.load(SeqCst) - sent) as f32 / 8.0)
+        }).await.unwrap();
+        let sp: Vec<f64> = SPENT.iter().map(|a| a.load(SeqCst) as f64).collect();
+        println!("  ekran {:.1}/sn yenilendi", capture::UPDATES.load(SeqCst) as f32 / 8.0);
+        println!("  kare basina: bekletme {:.1} ms, yakalama {:.1} ms, sikistirma {:.1} ms; {} yeni, {} bos tur", sp[0] / sp[3] / 1e3, sp[1] / sp[3] / 1e3, sp[2] / sp[3] / 1e3, sp[3], sp[4]);
+        let mut s = gaps.clone();
+        s.sort_by(f32::total_cmp);
+        let at = |k: f32| s[((s.len() - 1) as f32 * k) as usize];
+        let size = g.frame.lock().unwrap().as_ref().map(|f| f.img.resolution());
+        println!("  {:.1} kare/sn, bosluk orta {:.1} ms, %95 {:.1} ms, %99 {:.1} ms, {mb:.1} Mbit/sn, {size:?}, gonderilen {sent:.1}/sn, sikistirma {} ms, gecikme {} ms, cozme {} ms", gaps.len() as f32 / 8.0, at(0.5), at(0.95), at(0.99), room.load.1.load(SeqCst), room.members()[0].flow.delay(), g.dec_ms.load(SeqCst));
+        room.close();
     }
 
     /// Ayrilmis biri "kopmustum" diyerek onaysiz giremez.

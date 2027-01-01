@@ -5,11 +5,22 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 pub const ALPN: &[u8] = b"cemotex/9";
 pub const ROOM_ALPN: &[u8] = b"cemotex-oda/4";
+/// Selamlasmanin sonuna eklenen "sunlari da biliyorum" isaretleri. Eski surumler bu bayti okumaz;
+/// bilmedigi mesaj kimseye gonderilmez, boylece eski ve yeni surum birbirine baglanabilir.
+pub const CAP_ASK: u8 = 1;
+pub const CAP_VOICE: u8 = 2;
+#[cfg(windows)]
+pub const CAPS: u8 = CAP_ASK | CAP_VOICE;
+#[cfg(not(windows))]
+pub const CAPS: u8 = 0;
 /// Odadan ayrilma nedenleri (baglanti kapanis metni).
 pub const CLOSED: &[u8] = b"oda kapandi";
 pub const KICKED: &[u8] = b"cikarildin";
 pub const EXPIRED: &[u8] = b"sure doldu";
 pub const MAX_CHAT: usize = 300;
+/// Sesli konusma listesi: mikrofonu acik / oda sahibi konusmasini kapatti.
+pub const MIC_ON: u8 = 1;
+pub const MIC_GAG: u8 = 2;
 /// Tanisma mesaji: karsi taraf henuz onaylanmamis.
 pub const MAX_HELLO: usize = 4096;
 pub const MAX_MSG: usize = crate::clip::MAX_TEXT + 64;
@@ -46,6 +57,12 @@ pub enum ToHost {
     Point { kind: u8, x: u16, y: u16 },
     /// Goruntunu kaydedebilir miyim?
     AskRecord,
+    /// Fare ve klavyeni kullanabilir miyim? (CAP_ASK)
+    AskControl,
+    /// Mikrofonum acik mi? Kapaliyken gelen konusma paketi atilir. (CAP_VOICE)
+    Mic(bool),
+    /// Odadaki birinin mikrofonunu kapat; kendisi yeniden acabilir. (CAP_VOICE)
+    Hush(u8),
 }
 
 /// Bir karenin karsi taraftaki masrafi, ms.
@@ -99,10 +116,30 @@ pub enum ToViewer {
     Record(bool),
     /// Kayit istegi kabul edilmedi ya da yanit verilmedi.
     RecordNo,
+    /// Kontrol istegi kabul edilmedi ya da yanit verilmedi. Yalnizca AskControl'e cevaptir.
+    ControlNo,
+    /// Sesli konusma: `you` benim sayim, (sayi, ad, MIC_* bitleri). 0: oda sahibi. (CAP_VOICE)
+    Voices { you: u8, list: Vec<(u8, String, u8)> },
+    /// Mikrofonun kapatildi. `by` bos ise oda sahibi konusmani kapatti, acamazsin. (CAP_VOICE)
+    MicOff { by: String },
 }
 
 pub async fn send<T: Serialize>(s: &mut SendStream, m: &T) -> Result<()> {
-    let b = postcard::to_stdvec(m)?;
+    put(s, postcard::to_stdvec(m)?).await
+}
+
+/// Mesajin sonuna CAPS eklenir.
+pub async fn send_caps<T: Serialize>(s: &mut SendStream, m: &T) -> Result<()> {
+    put(s, with_caps(m)?).await
+}
+
+fn with_caps<T: Serialize>(m: &T) -> Result<Vec<u8>> {
+    let mut b = postcard::to_stdvec(m)?;
+    b.push(CAPS);
+    Ok(b)
+}
+
+async fn put(s: &mut SendStream, b: Vec<u8>) -> Result<()> {
     if b.len() > MAX_MSG {
         bail!("mesaj cok buyuk");
     }
@@ -114,15 +151,17 @@ pub async fn send<T: Serialize>(s: &mut SendStream, m: &T) -> Result<()> {
 }
 
 async fn read_block(s: &mut RecvStream, max: usize) -> Result<Vec<u8>> {
+    const SOON: std::time::Duration = std::time::Duration::from_secs(25);
     let mut l = [0u8; 4];
-    s.read_exact(&mut l).await?;
+    s.read_exact(&mut l[..1]).await?;
+    tokio::time::timeout(SOON, s.read_exact(&mut l[1..])).await??;
     let n = u32::from_le_bytes(l) as usize;
     if n > max {
         bail!("gecersiz mesaj boyutu");
     }
     let mut b = vec![0u8; n];
     // Baslayan ileti makul surede bitmeli; ileti beklemek ise sinirsizdir (durgun ekran).
-    tokio::time::timeout(std::time::Duration::from_secs(25), s.read_exact(&mut b)).await??;
+    tokio::time::timeout(SOON, s.read_exact(&mut b)).await??;
     Ok(b)
 }
 
@@ -132,6 +171,16 @@ pub async fn recv<T: DeserializeOwned>(s: &mut RecvStream) -> Result<T> {
 
 pub async fn recv_max<T: DeserializeOwned>(s: &mut RecvStream, max: usize) -> Result<T> {
     Ok(postcard::from_bytes(&read_block(s, max).await?)?)
+}
+
+/// Mesaj ve karsinin bildikleri (eski surumde 0).
+pub async fn recv_caps<T: DeserializeOwned>(s: &mut RecvStream, max: usize) -> Result<(T, u8)> {
+    split_caps(&read_block(s, max).await?)
+}
+
+pub(crate) fn split_caps<T: DeserializeOwned>(b: &[u8]) -> Result<(T, u8)> {
+    let (m, rest) = postcard::take_from_bytes(b)?;
+    Ok((m, rest.first().copied().unwrap_or(0)))
 }
 
 /// (hangi ekran, sira, H.264). Ekran numarasi, tiklamanin baska ekrana gitmesini onler.
@@ -175,6 +224,19 @@ pub fn full_name(nick: &str, pc: &str) -> String {
     let (nick, pc) = (clean_nick(nick), letters(pc, MAX_PC));
     let nick = if nick.is_empty() { "isimsiz".into() } else { nick };
     if pc.is_empty() { nick } else { format!("{nick} ({pc})") }
+}
+
+/// Aramada kullanilan sade hal: buyuk/kucuk harf ve Turkce harf farki gozetilmez ("ışık" ile "ISIK" aynidir).
+pub fn plain(s: &str) -> String {
+    s.chars().flat_map(|c| match c {
+        'İ' | 'I' | 'ı' => 'i',
+        'Ş' | 'ş' => 's',
+        'Ğ' | 'ğ' => 'g',
+        'Ü' | 'ü' => 'u',
+        'Ö' | 'ö' => 'o',
+        'Ç' | 'ç' => 'c',
+        c => c,
+    }.to_lowercase()).collect::<String>().trim().to_string()
 }
 
 /// Karsidan gelen isim: izin verilmeyen her sey atilir, bicim yeniden kurulur.
@@ -241,13 +303,25 @@ pub fn unique_name(name: &str, used: &[String]) -> String {
 
 /// Sohbet yazisi: tek satir, gorunmez ve yazi yonunu ceviren karakterler yok.
 pub fn clean_text(s: &str) -> String {
-    let bad = |c: char| c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}');
+    let bad = |c: char| c.is_control() || matches!(c, '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}');
     s.chars().filter(|c| !bad(*c)).take(MAX_CHAT).collect::<String>().trim().to_string()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Eski surum sondaki bayti gormez, yeni surum eskinin eksigini "bilmiyor" sayar.
+    #[test]
+    fn old_and_new_understand_each_other() {
+        let m = ToViewer::Accepted { name: "Ali".into(), control: true, sound: false, clip: true, monitors: 2 };
+        assert_eq!(postcard::from_bytes::<ToViewer>(&with_caps(&m).unwrap()).unwrap(), m);
+        assert_eq!(split_caps::<ToViewer>(&with_caps(&m).unwrap()).unwrap(), (m.clone(), CAPS));
+        assert_eq!(split_caps::<ToViewer>(&postcard::to_stdvec(&m).unwrap()).unwrap(), (m, 0));
+        // Eski mesajlarin sirasi degisirse eski surumler yanlis anlar.
+        assert_eq!((postcard::to_stdvec(&ToHost::AskRecord).unwrap(), postcard::to_stdvec(&ToHost::AskControl).unwrap()), (vec![16], vec![17]));
+        assert_eq!((postcard::to_stdvec(&ToViewer::RecordNo).unwrap(), postcard::to_stdvec(&ToViewer::ControlNo).unwrap()), (vec![20], vec![21]));
+    }
+
     #[test]
     fn lookalikes_are_caught() {
         for x in ["ALİ (b)", "AIi", "Al1 (c)", "A.l-i", "âlı"] {

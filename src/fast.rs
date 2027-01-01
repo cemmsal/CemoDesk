@@ -92,7 +92,7 @@ impl Fast {
     }
 
     /// Onaylanan kisiyi kapidan buraya alir.
-    pub async fn invite(&self, door: &Connection, tx: &mut SendStream, theirs: EndpointId) -> Result<(Connection, SendStream, RecvStream)> {
+    pub async fn invite(&self, door: &Connection, tx: &mut SendStream, theirs: EndpointId) -> Result<(Connection, SendStream, RecvStream, u8)> {
         let (a, b) = oneshot::channel();
         self.wait.lock().unwrap_or_else(|e| e.into_inner()).insert(theirs, a);
         let _ = timeout(Duration::from_secs(5), self.ep.0.online()).await;
@@ -100,10 +100,8 @@ impl Fast {
             send(tx, &ToViewer::Go(self.ep.0.addr())).await?;
             let c = b.await?;
             let (tx, mut rx) = c.accept_bi().await?;
-            if recv_max::<ToHost>(&mut rx, MAX_HELLO).await? != ToHost::Refresh {
-                bail!("beklenmeyen mesaj");
-            }
-            Ok::<_, anyhow::Error>((c, tx, rx))
+            let (ToHost::Refresh, caps) = recv_caps(&mut rx, MAX_HELLO).await? else { bail!("beklenmeyen mesaj") };
+            Ok::<_, anyhow::Error>((c, tx, rx, caps))
         };
         let r = tokio::select! {
             r = timeout(Duration::from_secs(30), go) => r.map_err(|_| anyhow!("tasinma zaman asimi")).and_then(|r| r),
@@ -172,22 +170,22 @@ pub async fn knock(door_ep: &Endpoint, id: EndpointId, alpn: &[u8], h: Hello, re
         Ok(Err(e)) if other_version(&e) => return Ok(Err(crate::update::mismatch().into())),
         _ => bail!(LOST),
     });
-    let (mut tx, mut rx) = door.0.open_bi().await?;
-    send(&mut tx, &ToHost::Hello { name: h.name, code: h.code, password: h.password, resume: h.resume, fast: me }).await?;
+    let (mut tx, mut rx) = timeout(Duration::from_secs(20), door.0.open_bi()).await.context(LOST)??;
+    send_caps(&mut tx, &ToHost::Hello { name: h.name, code: h.code, password: h.password, resume: h.resume, fast: me }).await?;
     waiting();
     #[cfg(test)]
     println!("  kapi {:?}", t0.elapsed());
     let to = match timeout(Duration::from_secs(APPROVAL_SECS + 20), recv_max(&mut rx, MAX_HELLO)).await?? {
         ToViewer::Go(a) => a,
-        ToViewer::Rejected(why) => return Ok(Err(why.chars().take(200).collect())),
+        ToViewer::Rejected(why) => return Ok(Err(crate::proto::clean_text(&why).chars().take(200).collect())),
         _ => bail!("beklenmeyen mesaj"),
     };
     #[cfg(test)]
     println!("  onay ve adres {:?}", t0.elapsed());
     let ep = mine.await??;
-    let conn = timeout(Duration::from_secs(20), ep.0.connect(to, alpn)).await.ok().and_then(|r| r.ok()).context("Onaylandı ama bağlantı kurulamadı. Yeniden dene.")?;
-    let (mut tx, rx) = conn.open_bi().await?;
-    send(&mut tx, &ToHost::Refresh).await?;
+    let conn = timeout(Duration::from_secs(20), ep.0.connect(crate::safe::clean(to), alpn)).await.ok().and_then(|r| r.ok()).context("Onaylandı ama bağlantı kurulamadı. Yeniden dene.")?;
+    let (mut tx, rx) = timeout(Duration::from_secs(20), conn.open_bi()).await.context(LOST)??;
+    send_caps(&mut tx, &ToHost::Refresh).await?;
     door.0.close(0u8.into(), MOVED);
     #[cfg(test)]
     println!("  tasindi {:?}", t0.elapsed());

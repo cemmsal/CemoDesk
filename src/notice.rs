@@ -220,7 +220,7 @@ unsafe fn draw(h: HWND, d: &Data) {
         if d.hotkey {
             SelectObject(dc, d.small.into());
             SetTextColor(dc, bgr(look::DIM()));
-            line(if d.hide_key { "Kapat: Ctrl+Alt+K    Karart: Ctrl+Alt+G" } else { "Acil kesme: Ctrl + Alt + K" }, 42, 27, end, H - 7, DT_END_ELLIPSIS);
+            line(if d.hide_key && text.starts_with(crate::room::OVER) { "Uzat: Ctrl+Alt+G    Kapat: Ctrl+Alt+K" } else if d.hide_key { "Kapat: Ctrl+Alt+K    Karart: Ctrl+Alt+G" } else { "Acil kesme: Ctrl + Alt + K" }, 42, 27, end, H - 7, DT_END_ELLIPSIS);
             SelectObject(dc, d.font.into());
         }
         SetTextColor(dc, COLORREF(0x00FFFFFF));

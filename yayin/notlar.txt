@@ -1,3 +1,6 @@
-- Her arkadaşına ayrı şifre verebilirsin. Şifre yalnızca onun bilgisayarında çalışır.
-- Pencereyi kapatınca CemoDesk saatin yanında açık kalır. Simgeye sağ tıklayıp Çıkış ile tamamen kapanır.
-- Yeni sürümler artık tek tıkla kurulur.
+- Odada sesli konuşma: mikrofonunu seç, istersen yalnızca tuşa basınca konuş. Arkadan ses gelen kişinin mikrofonunu kapatabilirsin.
+- Oda açarken süresini sen seçersin, bitmeden uzatıp uzatmayacağını sorar. Odada son 1 dakikayı kaydetmek izne bağlı.
+- "Kontrol iste": izlerken fare ve klavye için izin istersin.
+- Oda yayını hareketli görüntüde de 1080p ve daha akıcı.
+- Biri sana bağlıyken CemoDesk'te yazı yazılamıyordu, düzeldi. Yeni, daha yumuşak sesler ve favoriler.
+- Güvenlik: sahte adres ve sahte Windows dosyası (DLL) saldırılarına karşı koruma eklendi. Bozuk görüntü artık ekranı dondurmuyor, kapıda susup bekleyen biri arkadaşlarının bağlanmasını engelleyemiyor. Herkesin güncellemesi önerilir.

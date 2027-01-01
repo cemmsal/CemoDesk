@@ -29,7 +29,9 @@ Bir kez bağlandığın kişi arkadaş listene eklenir, sonra numara gerekmez.
 |---|---|
 | **Uzak kontrol** | Fare, klavye, ortak pano, ses, birden fazla ekran |
 | **Sadece izle** | Yayın gibi, 1080p ve 60 kareye kadar |
-| **Oda** | En fazla 10 kişi ekranını izler. Girişi sen onaylarsın, oda kapanınca silinir |
+| **Oda** | En fazla 10 kişi ekranını izler. Süresini ve girenleri sen belirlersin, oda kapanınca silinir |
+| **Sesli konuşma** | Odada mikrofon seçimi, tuşa basınca konuşma, kişiyi kendin için ya da herkes için susturma |
+| **Kontrol iste** | İzlerken fare ve klavye için izin istersin, karşıdaki kabul ederse çalışır |
 | **Kişi bazlı izin** | Her arkadaş için ayrı: kontrol, pano, ses, kayıt |
 | **Kişiye özel şifre** | İstersen bir arkadaşın kendi şifresiyle sormadan girer. Şifre yalnızca onun bilgisayarında çalışır |
 | **Son 1 dakikayı kaydet** | Güzel anı sonradan videoya çevirir. Arkadaşının ekranı için onun izni gerekir |
@@ -51,6 +53,7 @@ Bir kez bağlandığın kişi arkadaş listene eklenir, sonra numara gerekmez.
 - Sen izin vermeden kimse ekranını göremez. Otomatik kabul ve şifreyle giriş kapalı gelir. İstersen her arkadaşına, yalnızca onun bilgisayarında çalışan ayrı bir şifre verirsin.
 - Kabul etmediğin kişi IP adresini göremez. Kabul ettiğin kişi teknik olarak öğrenebilir.
 - Güncellemeler ayrı bir anahtarla imzalanır. İmzası tutmayan dosya kurulmaz. Program açılınca ve 6 saatte bir GitHub'a bakar.
+- Kimin ne zaman hangi izinle bağlandığı yalnızca senin bilgisayarında, en fazla 1000 satırlık bir geçmişte durur.
 - Biri bağlıyken **Ctrl + Alt + K** bağlantıyı hemen keser.
 - **Fare iznini yalnızca güvendiğin kişiye ver.** Bu izinle bilgisayarındaki diğer programları kullanabilir.
 - Program bağımsız bir güvenlik denetiminden geçmedi. Tanıdığın kişilerle kullanmak için yapıldı.
@@ -62,7 +65,8 @@ Program ücretli bir imza sertifikasıyla imzalanmadığı için Windows ilk aç
 ## Bilinen sınırlar
 
 - Yalnızca Windows. Windows 10'da geliştirildi ve denendi.
-- 0.12, 0.11 ve daha eski sürümlerle bağlanamaz.
+- 0.11 ve daha eski sürümlerle bağlanamaz. Sesli konuşma, kontrol isteme ve odada kayıt için iki tarafta da 0.14 gerekir.
+- Görüntülü görüşme henüz yok.
 - Yönetici olarak açılmış programları kontrol etmek için CemoDesk'in de yönetici olarak açılması gerekir.
 - Bazı oyunlar uzaktan gelen fare ve klavyeyi kabul etmez.
 

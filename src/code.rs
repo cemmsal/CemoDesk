@@ -4,7 +4,7 @@
 //! "bulma noktasi" acar; numarayi bilen ayni anahtari turetip oraya baglanir ve asil kimligi
 //! ogrenir. Numara her aciliste ve istenince degisir; asil baglanti yine onay ister.
 use anyhow::{Context, Result, anyhow};
-use iroh::{Endpoint, EndpointId, SecretKey, endpoint::{Connection, presets}};
+use iroh::{Endpoint, EndpointId, SecretKey, endpoint::Connection};
 use std::time::Duration;
 use tokio::time::timeout;
 
@@ -63,16 +63,18 @@ async fn key(code: &str) -> Result<SecretKey> {
 /// Numarayi yayinlar. `room`: numara bir odaya ait.
 /// Gorev iptal edilince numara gecersiz olur.
 pub async fn publish(code: String, me: EndpointId, room: bool, ready: impl FnOnce()) -> Result<()> {
-    let ep = Endpoint::builder(presets::N0).secret_key(key(&code).await?).alpns(vec![ALPN.to_vec()]).clear_ip_transports().bind().await?; // numarayi deneyen adresimizi gormesin
+    let ep = crate::safe::base().secret_key(key(&code).await?).alpns(vec![ALPN.to_vec()]).clear_ip_transports().bind().await?; // numarayi deneyen adresimizi gormesin
     ep.online().await;
     ready();
-    let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(8));
+    let (slots, lobby) = (std::sync::Arc::new(tokio::sync::Semaphore::new(32)), crate::safe::Lobby::default());
     while let Some(inc) = ep.accept().await {
         let Ok(slot) = slots.clone().try_acquire_owned() else { inc.refuse(); continue };
+        let lobby = lobby.clone();
         tokio::spawn(async move {
             let _slot = slot;
             let _ = timeout(Duration::from_secs(10), async {
                 let c = inc.await?;
+                let _seat = lobby.sit(&c);
                 let mut s = c.open_uni().await?;
                 s.write_all(me.as_bytes()).await?;
                 if room {

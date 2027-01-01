@@ -123,6 +123,8 @@ impl Dxgi {
                 return Err(e.into());
             }
             let t = std::time::Instant::now();
+            #[cfg(test)]
+            UPDATES.fetch_add(info.AccumulatedFrames as u64, std::sync::atomic::Ordering::SeqCst);
             let r = (|| -> Result<bool> {
                 if info.LastPresentTime == 0 && !self.first {
                     return Ok(false); // yalnizca fare oynadi
@@ -215,8 +217,14 @@ pub struct Capturer {
     pub work: std::time::Duration,
 }
 
+/// Testte: yakalama kac kez bastan kuruldu.
+#[cfg(test)]
+pub static OPENED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 impl Capturer {
     pub fn new(mon: Monitor, (mw, mh): (usize, usize)) -> Result<Self> {
+        #[cfg(test)]
+        OPENED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         if mon.w < 16 || mon.h < 16 {
             bail!("ekran yok");
         }
@@ -347,7 +355,43 @@ fn scale_rows(chunk: &mut [u8], xs: &[(usize, u32)], first: usize, src: &[u8], p
 }
 
 #[cfg(test)]
+pub static UPDATES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(test)]
 mod tests {
+    /// Ekran kac kez yenileniyor, yalniz yakalama ve yakalama + sikistirma kacina yetisiyor?
+    #[test]
+    #[ignore]
+    fn source_rate() {
+        use std::{sync::atomic::Ordering::SeqCst, time::{Duration, Instant}};
+        crate::dpi_aware();
+        for (i, m) in super::monitors().iter().enumerate() {
+            for encode in [false, true] {
+                let mut c = super::Capturer::new(*m, (1920, 1200)).unwrap();
+                while !c.grab(200).unwrap() {}
+                let mut e = encode.then(|| crate::codec::AnyEnc::open(&c, 12_000_000, 60.0).unwrap());
+                super::UPDATES.store(0, SeqCst);
+                let (t, mut n, mut wait, mut enc) = (Instant::now(), 0, vec![], vec![]);
+                while t.elapsed() < Duration::from_secs(5) {
+                    let a = Instant::now();
+                    if !c.grab(50).unwrap() {
+                        continue;
+                    }
+                    n += 1;
+                    wait.push(a.elapsed().as_secs_f32() * 1000.0);
+                    if let Some(e) = e.as_mut() {
+                        let a = Instant::now();
+                        e.encode_shot(&mut c).unwrap();
+                        while e.more().is_some() {}
+                        enc.push(a.elapsed().as_secs_f32() * 1000.0);
+                    }
+                }
+                let at = |v: &mut Vec<f32>, k: f32| { v.sort_by(f32::total_cmp); v.get(((v.len().max(1) - 1) as f32 * k) as usize).copied().unwrap_or(0.0) };
+                println!("  ekran {} {}x{} sikistirma {encode}: yenilenme {:.1}/sn, alinan {:.1}/sn, bekleme orta {:.1} %95 {:.1} ms, sikistirma orta {:.1} %95 {:.1} ms", i + 1, m.w, m.h, super::UPDATES.load(SeqCst) as f32 / 5.0, n as f32 / 5.0, at(&mut wait, 0.5), at(&mut wait, 0.95), at(&mut enc, 0.5), at(&mut enc, 0.95));
+            }
+        }
+    }
+
     use super::*;
     use std::time::Instant;
 

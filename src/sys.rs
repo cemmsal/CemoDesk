@@ -1,5 +1,6 @@
 //! Yonetici yetkisi ve Windows'un kullaniciya bagli sifrelemesi (DPAPI).
 use anyhow::{Result, anyhow, bail};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use windows::{
     Win32::{
         Foundation::*,
@@ -33,6 +34,27 @@ pub fn pc_name() -> &'static str {
         let ok = windows::Win32::System::WindowsProgramming::GetUserNameW(Some(windows::core::PWSTR(b.as_mut_ptr())), &mut n).is_ok();
         if ok { String::from_utf16_lossy(&b[..n.saturating_sub(1) as usize]) } else { "PC".into() }
     })
+}
+
+/// Program klasorune (or. Indirilenler) konmus sahte bir DLL yuklenmesin: Windows dosyalari yalnizca System32'den alinir.
+/// Acilista baglananlar icin `_load_config_used` (DependentLoadFlags; 148 bayttan kisaysa Windows yok sayiyor), sonradan yuklenenler icin `harden`.
+#[repr(C, align(8))]
+pub struct LoadConfig { size: u32, a: [u32; 5], b: [u64; 6], heap: u32, csd: u16, dependent: u16, c: [u64; 30] }
+#[unsafe(no_mangle)]
+#[used]
+pub static _load_config_used: LoadConfig = LoadConfig { size: size_of::<LoadConfig>() as u32, a: [0; 5], b: [0; 6], heap: 0, csd: 0, dependent: 0x800, c: [0; 30] };
+
+pub fn harden() {
+    use windows::{Win32::System::LibraryLoader::*, core::w};
+    unsafe {
+        let _ = SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_USER_DIRS);
+        let _ = SetDllDirectoryW(w!("")); // calisma klasoru de aranmaz
+    }
+}
+
+/// Tus su an basili mi (sesli konusmanin "basinca konus" tusu)?
+pub fn pressed(vk: u16) -> bool {
+    unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(vk as i32) < 0 }
 }
 
 pub fn elevated() -> bool {
@@ -153,6 +175,18 @@ fn crypt(data: &[u8], enc: bool) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Derleyici ya da baglayici degisince koruma sessizce kaybolmasin: calisan dosyanin basligi okunur.
+    #[test]
+    fn exe_loads_dlls_only_from_system() {
+        let b = std::fs::read(std::env::current_exe().unwrap()).unwrap();
+        let u = |o: usize, n: usize| (0..n).fold(0usize, |a, i| a | (b[o + i] as usize) << (8 * i));
+        let pe = u(0x3c, 4);
+        let opt = pe + 24;
+        assert_eq!(u(opt, 2), 0x20b);
+        let (rva, secs) = (u(opt + 112 + 10 * 8, 4), opt + u(pe + 20, 2));
+        let at = (0..u(pe + 6, 2)).map(|i| secs + i * 40).find(|s| (u(s + 12, 4)..u(s + 12, 4) + u(s + 16, 4)).contains(&rva)).map(|s| rva - u(s + 12, 4) + u(s + 20, 4)).expect("yukleme basligi yok");
+        assert!(u(at, 4) >= 148 && u(at + 78, 2) == 0x800, "boy {} bayrak {:x}", u(at, 4), u(at + 78, 2));
+    }
     #[test]
     fn dpapi_roundtrip() {
         let p = protect("gizli ğ").unwrap();
@@ -185,6 +219,135 @@ pub fn repaint_title(h: windows::Win32::Foundation::HWND) {
         for on in [!front, front] {
             DefWindowProcW(h, WM_NCACTIVATE, WPARAM(on as usize), LPARAM(0));
         }
+    }
+}
+
+/// Mesaj sesi ve baglanti sesleri acik mi (Ayarlar).
+pub static PLING: AtomicBool = AtomicBool::new(true);
+pub static LINK_TONE: AtomicBool = AtomicBool::new(true);
+pub static ASK_TONE: AtomicBool = AtomicBool::new(true);
+
+/// CemoDesk'in kendi sesleri: programin icinde uretilir, hazir ses dosyasi kullanilmaz.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Tone { Message, Join, Leave, Knock, Ask }
+
+impl Tone {
+    /// (baslangic sn, Hz) notalari ve toplam sure.
+    fn notes(self) -> (&'static [(f32, f32)], f32) {
+        match self {
+            Self::Message => (&[(0.0, 392.0), (0.11, 523.25)], 0.5),
+            Self::Join => (&[(0.0, 329.63), (0.12, 440.0), (0.24, 587.33)], 0.7),
+            Self::Leave => (&[(0.0, 440.0), (0.16, 293.66)], 0.65),
+            // Kapi calar gibi iki esit nota, sonra daha tiz biri.
+            Self::Knock => (&[(0.0, 523.25), (0.15, 523.25), (0.32, 698.46)], 0.8),
+            // Soru gibi: yukselir, biraz iner.
+            Self::Ask => (&[(0.0, 392.0), (0.14, 587.33), (0.28, 493.88)], 0.75),
+        }
+    }
+
+    /// 16 bit mono WAV.
+    fn wav(self) -> Vec<u8> {
+        const RATE: u32 = 44_100;
+        let (notes, long) = self.notes();
+        let note = |t: f32, hz: f32| {
+            if t < 0.0 { return 0.0 }
+            let w = std::f32::consts::TAU * hz * t;
+            // 6 ms'de yumusakca baslar (tik sesi olmaz), sonra soner.
+            (t / 0.006).min(1.0) * (-t * 13.0).exp() * (w.sin() + 0.18 * (-t * 30.0).exp() * (2.0 * w).sin())
+        };
+        let n = (RATE as f32 * long) as usize;
+        let pcm = (0..n).flat_map(|i| {
+            let t = i as f32 / RATE as f32;
+            let end = ((n - i) as f32 / RATE as f32 / 0.03).min(1.0);
+            ((notes.iter().map(|&(at, hz)| note(t - at, hz)).sum::<f32>() * 0.2 * end * 32767.0) as i16).to_le_bytes()
+        }).collect::<Vec<u8>>();
+        let mut w = Vec::with_capacity(44 + pcm.len());
+        w.extend(b"RIFF");
+        w.extend((36 + pcm.len() as u32).to_le_bytes());
+        w.extend(b"WAVEfmt ");
+        w.extend(16u32.to_le_bytes());
+        w.extend([1u16, 1].iter().flat_map(|v| v.to_le_bytes()));
+        w.extend([RATE, RATE * 2].iter().flat_map(|v| v.to_le_bytes()));
+        w.extend([2u16, 16].iter().flat_map(|v| v.to_le_bytes()));
+        w.extend(b"data");
+        w.extend((pcm.len() as u32).to_le_bytes());
+        w.extend(pcm);
+        w
+    }
+}
+
+/// Sesi calar. Ayni ses ust uste gelince araya en az bu kadar girer: mesaj 1 sn, istek 5 sn.
+pub fn play(tone: Tone) {
+    use windows::{Win32::Media::Audio::*, core::PCWSTR};
+    static WAV: [std::sync::OnceLock<Vec<u8>>; 5] = [const { std::sync::OnceLock::new() }; 5];
+    static LAST: std::sync::Mutex<[Option<std::time::Instant>; 5]> = std::sync::Mutex::new([None; 5]);
+    #[cfg(feature = "onizleme")]
+    if std::env::var("CEMOTEX_SESSIZ").is_ok() {
+        return;
+    }
+    let (on, gap) = match tone {
+        Tone::Message => (&PLING, 1000),
+        Tone::Join | Tone::Leave => (&LINK_TONE, 0),
+        Tone::Knock | Tone::Ask => (&ASK_TONE, 5000),
+    };
+    if cfg!(test) || !on.load(SeqCst) {
+        return;
+    }
+    {
+        let mut all = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        // Windows ayni anda tek ses calar: daha onemsiz olan, calmakta olan istegi kesmesin.
+        let asking = [Tone::Knock, Tone::Ask].iter().any(|t| all[*t as usize].is_some_and(|t| t.elapsed().as_millis() < 800));
+        if asking && !matches!(tone, Tone::Knock | Tone::Ask) {
+            return;
+        }
+        let last = &mut all[tone as usize];
+        if last.is_some_and(|t| t.elapsed().as_millis() < gap) {
+            return;
+        }
+        *last = Some(std::time::Instant::now());
+    }
+    // SND_ASYNC bellegi calarken okur: WAV program boyunca yerinde durur.
+    unsafe {
+        let _ = PlaySoundW(PCWSTR(WAV[tone as usize].get_or_init(|| tone.wav()).as_ptr().cast()), None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+    }
+}
+
+/// Kapida biri bekliyor: bir kez calar, 10 saniye sonra hala bekliyorsa bir kez daha.
+pub struct Ring(std::sync::Arc<AtomicBool>);
+impl Ring {
+    pub fn new() -> Self {
+        let gone = std::sync::Arc::new(AtomicBool::new(false));
+        play(Tone::Knock);
+        #[cfg(not(test))]
+        {
+            let gone = gone.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                if !gone.load(SeqCst) {
+                    play(Tone::Knock);
+                }
+            });
+        }
+        Self(gone)
+    }
+}
+impl Drop for Ring {
+    fn drop(&mut self) {
+        self.0.store(true, SeqCst);
+    }
+}
+
+/// Yasadigi surece biri bagli: baslarken ve biterken duyurur.
+pub struct Bell;
+impl Bell {
+    pub fn new() -> Self {
+        play(Tone::Join);
+        Self
+    }
+}
+impl Drop for Bell {
+    fn drop(&mut self) {
+        play(Tone::Leave);
     }
 }
 
@@ -243,6 +406,24 @@ mod veil_tests {
             let _ = DestroyWindow(h);
             println!("pembe nokta: acik {open}, gizli {veiled}, yeniden acik {back}");
             assert!(open > 20_000 && veiled == 0 && back > 20_000);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tone_tests {
+    use super::*;
+
+    /// Ses dosyasi gecerli, kirpilmiyor ve sessizlikle bitiyor.
+    #[test]
+    fn tones_are_clean() {
+        for t in [Tone::Message, Tone::Join, Tone::Leave, Tone::Knock, Tone::Ask] {
+            let w = t.wav();
+            assert_eq!((&w[..4], &w[8..12], u32::from_le_bytes(w[40..44].try_into().unwrap()) as usize), (&b"RIFF"[..], &b"WAVE"[..], w.len() - 44));
+            let pcm: Vec<i16> = w[44..].chunks(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+            let top = pcm.iter().map(|v| v.unsigned_abs()).max().unwrap();
+            assert!((4000..16000).contains(&top), "{top}");
+            assert!(pcm[0] == 0 && pcm.last().unwrap().abs() < 60);
         }
     }
 }

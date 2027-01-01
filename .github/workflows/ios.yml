@@ -18,8 +18,8 @@ jobs:
     timeout-minutes: 50
     env: { CARGO_TARGET_DIR: '${{ github.workspace }}/target/mobil' }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/registry
@@ -38,7 +38,7 @@ jobs:
       - name: Ekran resimleri
         working-directory: mobil/ios
         run: sh resimler.sh cikti/Build/Products/Debug-iphonesimulator/CemoDesk.app resim
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with: { name: ekranlar, path: mobil/ios/resim, retention-days: 5 }
 
@@ -51,20 +51,27 @@ jobs:
     environment: testflight
     env: { CARGO_TARGET_DIR: '${{ github.workspace }}/target/mobil' }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: brew install -q xcodegen && sh mobil/ios/cekirdek.sh aarch64-apple-ios
-      - name: Paketle ve gönder
+      - name: Paketle
+        working-directory: mobil/ios
+        env:
+          EKIP: ${{ secrets.APPLE_TEAM_ID }}
+          SAYI: ${{ github.run_number }}
+        run: |
+          set -e
+          xcodegen -q
+          xcodebuild -project CemoDesk.xcodeproj -scheme CemoDesk -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/c.xcarchive" CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$SAYI" DEVELOPMENT_TEAM="$EKIP" -quiet archive
+      # Apple anahtari derleme sirasinda ortada yoktur; yalnizca imzalayip gonderen adim gorur.
+      - name: İmzala ve gönder
         working-directory: mobil/ios
         env:
           EKIP: ${{ secrets.APPLE_TEAM_ID }}
           KIMLIK: ${{ secrets.ASC_KEY_ID }}
           VEREN: ${{ secrets.ASC_ISSUER_ID }}
           ANAHTAR: ${{ secrets.ASC_KEY_P8 }}
-          SAYI: ${{ github.run_number }}
         run: |
           set -e
-          umask 077; P="$RUNNER_TEMP/anahtar.p8"; printf '%s\n' "$ANAHTAR" > "$P"; trap 'rm -f "$P"' EXIT
-          xcodegen -q
-          xcodebuild -project CemoDesk.xcodeproj -scheme CemoDesk -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/c.xcarchive" CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$SAYI" DEVELOPMENT_TEAM="$EKIP" -quiet archive
+          umask 077; P="$RUNNER_TEMP/anahtar.p8"; printf '%s\n' "$ANAHTAR" > "$P"; unset ANAHTAR; trap 'rm -f "$P"' EXIT
           /usr/libexec/PlistBuddy -c 'Add :method string app-store-connect' -c 'Add :destination string upload' -c 'Add :signingStyle string automatic' -c 'Add :testFlightInternalTestingOnly bool true' -c "Add :teamID string $EKIP" "$RUNNER_TEMP/e.plist"
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/c.xcarchive" -exportOptionsPlist "$RUNNER_TEMP/e.plist" -exportPath "$RUNNER_TEMP/c" -allowProvisioningUpdates -authenticationKeyPath "$P" -authenticationKeyID "$KIMLIK" -authenticationKeyIssuerID "$VEREN"

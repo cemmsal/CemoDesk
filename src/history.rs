@@ -1,9 +1,10 @@
-//! Baglanti gecmisi: kim, ne zaman, hangi izinle. Yalnizca bu PC'de durur, kimseye gonderilmez.
-//! Odalar yazilmaz: tek kullanimliktir, iz birakmaz.
+//! Gunluk: kim, ne zaman, hangi izinle baglandi; odada kim girdi, cikti, hangi izni aldi.
+//! Yalnizca bu PC'de durur, kimseye gonderilmez. Sohbet ve konusma yazilmaz.
+//! En yeni KEEP satir tutulur: dosya birkac yuz KB'yi gecmez.
 use serde::{Deserialize, Serialize};
 use std::{collections::VecDeque, io::Write, path::PathBuf, sync::Mutex, time::{Duration, Instant}};
 
-const KEEP: usize = 300;
+const KEEP: usize = 1000;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Line { pub at: String, pub who: String, pub id: String, pub what: String }
@@ -30,6 +31,30 @@ pub fn lasted(d: Duration) -> String {
     }
 }
 
+/// Yer acarken kimin payindan alinacak: onaylanmamis yabancilarin denemeleri tek pay sayilir.
+fn share(l: &Line) -> &str {
+    if l.what.contains("istedi") || l.what.contains("denedi") { "kapi" } else { &l.id }
+}
+
+/// Siniri asinca en cok yer kaplayanin, once de tekrar eden satiri silinir:
+/// biri gunlugu doldurup kendisinin ya da baskasinin izini sildiremez.
+fn trim(v: &mut VecDeque<Line>) {
+    use std::collections::HashMap;
+    while v.len() > KEEP {
+        let mut n = HashMap::<&str, usize>::new();
+        v.iter().for_each(|l| *n.entry(share(l)).or_default() += 1);
+        let i = match n.into_iter().max_by_key(|x| x.1) {
+            Some((who, c)) if c > KEEP / 4 => {
+                let mut same = HashMap::<&str, usize>::new();
+                v.iter().filter(|l| share(l) == who).for_each(|l| *same.entry(l.what.as_str()).or_default() += 1);
+                v.iter().position(|l| share(l) == who && same[l.what.as_str()] > 3).or_else(|| v.iter().position(|l| share(l) == who))
+            }
+            _ => None,
+        };
+        v.remove(i.unwrap_or(0));
+    }
+}
+
 impl Log {
     pub fn open(path: PathBuf) -> Self {
         use std::io::{BufRead, BufReader, Read};
@@ -41,9 +66,7 @@ impl Log {
                 // Yarim kalmis satir digerlerini goturmesin.
                 if let Ok(l) = serde_json::from_slice::<Line>(&l) {
                     v.push_back(l);
-                    if v.len() > KEEP {
-                        v.pop_front();
-                    }
+                    trim(&mut v);
                 }
             }
         }
@@ -56,8 +79,10 @@ impl Log {
     fn rewrite(path: &PathBuf, v: &VecDeque<Line>) -> usize {
         let all: String = v.iter().filter_map(|l| serde_json::to_string(l).ok()).map(|l| l + "\n").collect();
         let tmp = path.with_extension("tmp");
-        let _ = std::fs::write(&tmp, all).and_then(|_| std::fs::rename(&tmp, path));
-        v.len()
+        match std::fs::write(&tmp, all).and_then(|_| std::fs::rename(&tmp, path)) {
+            Ok(()) => v.len(),
+            Err(_) => KEEP * 2 - 20, // az sonra yeniden denenir
+        }
     }
 
     pub fn add(&self, who: &str, id: &str, what: String) {
@@ -73,13 +98,17 @@ impl Log {
             let _ = std::fs::OpenOptions::new().create(true).append(true).open(&self.path).and_then(|mut f| f.write_all((j + "\n").as_bytes()));
         }
         s.0.push_back(l);
-        if s.0.len() > KEEP {
-            s.0.pop_front();
-        }
+        trim(&mut s.0);
         s.2 += 1;
         if s.2 > KEEP * 2 {
             s.2 = Self::rewrite(&self.path, &s.0);
         }
+    }
+
+    /// Kopyalanip saklanabilen duz metin, en eski en basta. Kimlik, ayni adli iki kisiyi ayirir.
+    pub fn text(&self) -> String {
+        self.st.lock().unwrap_or_else(|e| e.into_inner()).0.iter()
+            .map(|l| format!("{}  {} [{}]  {}\r\n", l.at, l.who, l.id.chars().take(8).collect::<String>(), l.what)).collect()
     }
 
     /// En yeni en basta.
@@ -101,6 +130,25 @@ impl Log {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flood_cannot_erase_traces() {
+        let p = std::env::temp_dir().join(format!("cemodesk-sel-{}.jsonl", std::process::id()));
+        let _ = std::fs::remove_file(&p);
+        let l = Log::open(p.clone());
+        l.add("Ali", "a", "Bağlandı".into());
+        l.add("Veli", "v", "Kontrol verildi".into());
+        // Odadaki Veli acip kapatarak, disaridakiler her seferinde baska kimlikle deneyerek doldurmaya calisir.
+        for i in 0..KEEP {
+            l.add("Veli", "v", if i % 2 == 0 { "Mikrofonunu açtı" } else { "Mikrofonunu kapattı" }.into());
+            l.add("X", &format!("x{i}"), "Bağlanmak istedi, vazgeçti".into());
+        }
+        let has = |l: &Log, w: &str| l.lines().iter().any(|x| x.what == w);
+        assert!(has(&l, "Bağlandı") && has(&l, "Kontrol verildi") && l.lines().len() == KEEP);
+        let l = Log::open(p.clone());
+        assert!(has(&l, "Bağlandı") && has(&l, "Kontrol verildi") && l.lines().len() == KEEP);
+        std::fs::remove_file(p).unwrap();
+    }
     #[test]
     fn keeps_newest_and_survives_damage() {
         let p = std::env::temp_dir().join(format!("cemotex-gecmis-{}.jsonl", std::process::id()));

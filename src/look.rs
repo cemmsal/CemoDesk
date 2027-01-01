@@ -157,6 +157,11 @@ pub mod ikon {
     pub const CONTENT_PASTE: &str = "\u{e14f}";
     pub const MORE_HORIZ: &str = "\u{e5d3}";
     pub const WEB_ASSET: &str = "\u{e069}";
+    pub const MIC: &str = "\u{e31d}";
+    pub const MIC_OFF: &str = "\u{e02b}";
+    pub const HEADSET_MIC: &str = "\u{e311}";
+    pub const STAR: &str = "\u{f09a}";
+    pub const SEARCH: &str = "\u{ef7a}";
 }
 
 pub fn ico(i: &str, size: f32) -> RichText {
@@ -231,9 +236,35 @@ pub fn menu_row(ui: &mut Ui, on: bool, label: &str) -> bool {
 }
 
 /// Cubugun sonundaki kirmizi yuvarlak dugme.
+/// Goruntulu gorusme programlarindaki gibi cift dugme: simge acar kapatir, yanindaki ok aygit sectirir.
+pub fn split(ui: &mut Ui, i: &str, on: bool, enabled: bool, hint: &str, more: &str) -> (Response, Response) {
+    let (r, _) = ui.allocate_exact_size(vec2(64.0, 38.0), Sense::hover());
+    let (a, b) = r.split_left_right_at_x(r.left() + 38.0);
+    let id = ui.scope_id().with(more);
+    let main = ui.interact(a, id.with(0), if enabled { Sense::click() } else { Sense::hover() });
+    let arrow = ui.interact(b, id.with(1), Sense::click());
+    let p = ui.painter();
+    p.rect_filled(r, 19.0, if arrow.hovered() { LINE() } else { SOFT() });
+    let fill = match (on, enabled && main.hovered()) {
+        (true, h) => ACCENT().gamma_multiply(if h { 0.85 } else { 1.0 }),
+        (_, true) => LINE(),
+        _ => SOFT(),
+    };
+    p.circle_filled(a.center(), 19.0, fill);
+    let c = if !enabled { DIM().gamma_multiply(0.6) } else if on { Color32::WHITE } else { TEXT() };
+    p.text(a.center(), Align2::CENTER_CENTER, i, FontId::new(21.0, FontFamily::Name("ikon".into())), c);
+    let o = b.center() - vec2(2.0, 0.0);
+    p.add(eframe::egui::Shape::convex_polygon(vec![o + vec2(-4.5, -2.5), o + vec2(4.5, -2.5), o + vec2(0.0, 3.0)], TEXT(), Stroke::NONE));
+    let label = hint.lines().next().unwrap_or_default().to_string();
+    main.widget_info(|| WidgetInfo::selected(Role::Button, enabled, on, &label));
+    arrow.widget_info(|| WidgetInfo::labeled(Role::Button, true, more));
+    let main = if enabled { main.on_hover_cursor(CursorIcon::PointingHand) } else { main };
+    (main.on_hover_text(hint), arrow.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(more))
+}
+
 pub fn hang_up(ui: &mut Ui, hint: &str) -> Response {
-    let (r, res) = ui.allocate_exact_size(vec2(38.0, 38.0), Sense::click());
-    ui.painter().circle_filled(r.center(), 19.0, if res.hovered() { DANGER().gamma_multiply(0.82) } else { DANGER() });
+    let (r, res) = ui.allocate_exact_size(vec2(58.0, 38.0), Sense::click());
+    ui.painter().rect_filled(r, 19.0, if res.hovered() { DANGER().gamma_multiply(0.82) } else { DANGER() });
     ui.painter().text(r.center(), Align2::CENTER_CENTER, ikon::CALL_END, FontId::new(21.0, FontFamily::Name("ikon".into())), Color32::WHITE);
     res.widget_info(|| WidgetInfo::labeled(Role::Button, true, hint));
     res.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(hint)

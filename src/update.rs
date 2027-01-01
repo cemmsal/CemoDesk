@@ -41,6 +41,11 @@ pub struct Update {
 /// 0: bilinmiyor, 1: son surumdeyiz, 2: yenisi var. Surumler uyusmayinca kimin guncelleyecegini soylemek icin.
 static STAND: AtomicU8 = AtomicU8::new(0);
 
+/// GitHub indirmeyi kendi dosya sunucusuna yonlendirir; baska yere gidilmez.
+fn ours(u: &reqwest::Url) -> bool {
+    u.scheme() == "https" && u.port().is_none() && u.host_str().is_some_and(|h| h == "github.com" || h.ends_with(".githubusercontent.com"))
+}
+
 pub fn mismatch() -> &'static str {
     match STAND.load(SeqCst) {
         1 => "Arkadaşın eski sürüm kullanıyor. Bağlanabilmeniz için onun CemoDesk'i güncellemesi gerekiyor.",
@@ -98,7 +103,8 @@ impl Update {
         #[allow(deprecated)] // iroh da ring kullaniyor, ikinci bir kitaplik eklenmesin
         let _ = rustls::crypto::ring::default_provider().install_default(); // zaten kuruluysa kalir
         let c = reqwest::Client::builder().https_only(!cfg!(any(test, feature = "onizleme"))).user_agent("CemoDesk")
-            .connect_timeout(Duration::from_secs(10)).read_timeout(Duration::from_secs(20)).build()?;
+            .redirect(reqwest::redirect::Policy::custom(|a| if a.previous().len() < 5 && ours(a.url()) { a.follow() } else { a.error("beklenmeyen adres") }))
+            .connect_timeout(Duration::from_secs(10)).read_timeout(Duration::from_secs(20)).timeout(Duration::from_secs(20 * 60)).build()?;
         Ok(self.http.get_or_init(|| c))
     }
 
@@ -245,7 +251,7 @@ impl Ready {
         // Yazma ile kilitleme arasinda degistirilmis olabilir: calisacak olan diskteki dosyadir, o dogrulanir.
         let mut b = Vec::with_capacity(bytes.len());
         f.rewind()?;
-        f.read_to_end(&mut b)?;
+        (&mut f).take(want.size + 1).read_to_end(&mut b)?;
         let r = Self { exe: exe.into(), new, held: Some(f) };
         ensure!(want.fits(&b), "Diskteki dosya imzalı sürümle aynı değil, kurulmadı.");
         try_out(&r.new)?;

@@ -342,13 +342,14 @@ dependencies = [
 
 [[package]]
 name = "cemodesk"
-version = "0.13.2"
+version = "0.14.0"
 dependencies = [
  "anyhow",
  "argon2",
  "bytes",
  "eframe",
  "iroh",
+ "n0-future",
  "openh264",
  "openh264-sys2",
  "opusic-c",
@@ -363,6 +364,7 @@ dependencies = [
  "sha2",
  "tokio",
  "windows",
+ "windows-core",
  "winit",
 ]
 

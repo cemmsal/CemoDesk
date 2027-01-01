@@ -4,11 +4,22 @@ use crate::{capture::{MAX_H, MAX_W}, hw};
 use anyhow::{Result, anyhow, bail};
 use eframe::egui::{Color32, ColorImage};
 use openh264::{decoder::Decoder, formats::YUVSource};
-use std::{mem::ManuallyDrop, sync::Arc};
+use std::{mem::ManuallyDrop, sync::{Arc, Mutex, atomic::{AtomicU8, AtomicUsize, Ordering::SeqCst}}, time::{Duration, Instant}};
 use windows::{
     Win32::{Foundation::HMODULE, Graphics::{Direct3D::*, Direct3D11::*, Dxgi::IDXGIDevice}, Media::MediaFoundation::*, System::Com::*},
     core::Interface,
 };
+
+/// Testte: cozucu hangi adimda (takilmayi bulmak icin).
+#[cfg(test)]
+pub static STEP: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Testte: bu oturumun cozucusu takilmis gibi davranir.
+#[cfg(test)]
+pub static FREEZE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+fn step(_n: usize) {
+    #[cfg(test)]
+    STEP.store(_n, std::sync::atomic::Ordering::SeqCst);
+}
 
 #[derive(Default)]
 struct Pic { w: usize, h: usize, y: Vec<u8>, c: Vec<u8> }
@@ -103,11 +114,14 @@ impl Gpu {
                 self.staging = Some((d.Width, d.Height, t.ok_or_else(|| anyhow!("doku"))?));
             }
             let st = &self.staging.as_ref().ok_or_else(|| anyhow!("doku"))?.2;
+            step(4);
             self.ctx.CopySubresourceRegion(st, 0, 0, 0, 0, &tex, b.GetSubresourceIndex()?, None);
             let mut m = D3D11_MAPPED_SUBRESOURCE::default();
+            step(5);
             self.ctx.Map(st, 0, D3D11_MAP_READ, 0, Some(&mut m))?;
             let (pitch, h) = (m.RowPitch as usize, d.Height as usize);
             let r = f(std::slice::from_raw_parts(m.pData as *const u8, pitch * h * 3 / 2), pitch, h);
+            step(6);
             self.ctx.Unmap(st, 0);
             r
         }
@@ -194,11 +208,17 @@ impl MfDec {
             s.SetSampleTime(self.n * 166_667)?;
             s.SetSampleDuration(166_667)?;
             self.n += 1;
+            step(1);
             self.mft.ProcessInput(0, &s, 0)?;
         }
         let mut got = false;
-        while self.pull(pic, &mut got)? {}
-        Ok(got)
+        // Bozuk akista cozucu "boyut degisti" deyip durabilir; tek paketten bu kadar cikti olmaz.
+        for _ in 0..64 {
+            if !self.pull(pic, &mut got)? {
+                return Ok(got);
+            }
+        }
+        bail!("cozucu dongude kaldi")
     }
 
     /// true: baska cikti olabilir.
@@ -214,6 +234,7 @@ impl MfDec {
             };
             let mut b = [MFT_OUTPUT_DATA_BUFFER { dwStreamID: 0, pSample: ManuallyDrop::new(own), dwStatus: 0, pEvents: ManuallyDrop::new(None) }];
             let mut st = 0;
+            step(2);
             let r = self.mft.ProcessOutput(0, &mut b, &mut st);
             let s = ManuallyDrop::take(&mut b[0].pSample);
             drop(ManuallyDrop::take(&mut b[0].pEvents));
@@ -221,6 +242,7 @@ impl MfDec {
                 Ok(()) => {}
                 Err(e) if e.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => return Ok(false),
                 Err(e) if e.code() == MF_E_TRANSFORM_STREAM_CHANGE => {
+                    step(3);
                     self.output_type()?;
                     return Ok(true);
                 }
@@ -258,6 +280,73 @@ impl MfDec {
     }
 }
 
+/// Suren cozmeler. Bozuk goruntu Windows'un ya da surucunun cozucusunu sonsuza dek bekletebiliyor (NVIDIA'da goruldu).
+/// O is parcacigi kurtarilamaz: oturum yenilenir ve takilan cozucuye program kapanana kadar bir daha guvenilmez.
+struct Work { n: usize, who: usize, gpu: bool, first: bool, ticks: u32, hung: bool, told: bool }
+static BUSY: Mutex<Vec<Work>> = Mutex::new(Vec::new());
+/// 0 hepsi, 1 ekran karti yok, 2 yalnizca OpenH264.
+static AVOID: AtomicU8 = AtomicU8::new(0);
+const HUNG: u32 = 5;
+/// Acilis ve ilk cagri yavas PC'de surucuyu de yukler.
+const HUNG_FIRST: u32 = 15;
+
+fn busy() -> std::sync::MutexGuard<'static, Vec<Work>> {
+    BUSY.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Baglanti numaralariyla cakismayan, her gosterime ozel cozucu kimligi.
+pub fn fresh_id() -> usize {
+    static N: AtomicUsize = AtomicUsize::new(0);
+    usize::MAX - N.fetch_add(1, SeqCst)
+}
+
+struct Busy(usize);
+impl Busy {
+    fn new(who: usize, gpu: bool, first: bool) -> Self {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        static GUARD: std::sync::Once = std::sync::Once::new();
+        GUARD.call_once(|| {
+            std::thread::spawn(guard);
+        });
+        let n = N.fetch_add(1, SeqCst);
+        busy().push(Work { n, who, gpu, first, ticks: 0, hung: false, told: false });
+        Self(n)
+    }
+}
+impl Drop for Busy {
+    fn drop(&mut self) {
+        let mut b = busy();
+        if let Some(i) = b.iter().position(|x| x.n == self.0) {
+            b.swap_remove(i);
+        }
+    }
+}
+
+/// Oturum bitmis olsa da takilani bulur ki ayni cozucuye yeniden guvenilmesin. Sureyi kendi adimiyla sayar:
+/// iki adim arasi uzunsa bilgisayar uyumustur, sayim bastan baslar.
+fn guard() {
+    let mut last = Instant::now();
+    loop {
+        std::thread::sleep(Duration::from_secs(1));
+        let slept = last.elapsed() > Duration::from_secs(3);
+        last = Instant::now();
+        tick(&mut busy(), slept);
+    }
+}
+fn tick(all: &mut [Work], slept: bool) {
+    for w in all.iter_mut().filter(|w| !w.hung) {
+        w.ticks = if slept { 0 } else { w.ticks + 1 };
+        if w.ticks > if w.first { HUNG_FIRST } else { HUNG } {
+            w.hung = true;
+            AVOID.fetch_max(if w.gpu { 1 } else { 2 }, SeqCst);
+        }
+    }
+}
+/// `who` icin calisan cozucu takildi mi? Her takilma bir kez bildirilir.
+pub fn hung(who: usize) -> bool {
+    busy().iter_mut().find(|w| w.who == who && w.hung && !w.told).is_some_and(|w| { w.told = true; true })
+}
+
 enum Kind { Mf(MfDec), Soft(Decoder) }
 
 pub struct Dec {
@@ -265,20 +354,36 @@ pub struct Dec {
     pic: Pic,
     /// Art arda goruntu cikmayan paket sayisi.
     dry: u32,
+    who: usize,
 }
 
 impl Dec {
     /// Sirayla: ekran karti, Windows'un islemci cozucusu, OpenH264.
+    /// `who`: hangi oturumun cozucusu (bkz. `hung`).
+    pub fn open(who: usize) -> Result<Self> {
+        let mf = |gpu: bool| {
+            if AVOID.load(SeqCst) > u8::from(!gpu) {
+                bail!("takilmisti");
+            }
+            let _busy = Busy::new(who, gpu, true);
+            Self::mf(gpu)
+        };
+        let mut d = mf(true).or_else(|_| mf(false)).or_else(|_| Self::soft())?;
+        d.who = who;
+        Ok(d)
+    }
+
+    #[cfg(test)]
     pub fn new() -> Result<Self> {
-        Self::mf(true).or_else(|_| Self::mf(false)).or_else(|_| Self::soft())
+        Self::open(0)
     }
 
     pub fn mf(gpu: bool) -> Result<Self> {
-        Ok(Self { kind: Kind::Mf(MfDec::new(gpu)?), pic: Pic::default(), dry: 0 })
+        Ok(Self { kind: Kind::Mf(MfDec::new(gpu)?), pic: Pic::default(), dry: 0, who: 0 })
     }
 
     pub fn soft() -> Result<Self> {
-        Ok(Self { kind: Kind::Soft(Decoder::new()?), pic: Pic::default(), dry: 0 })
+        Ok(Self { kind: Kind::Soft(Decoder::new()?), pic: Pic::default(), dry: 0, who: 0 })
     }
 
     /// true: yeni goruntu hazir. Hata: karsidan tam kare istenmeli.
@@ -287,7 +392,14 @@ impl Dec {
             return Ok(false);
         }
         let r = match &mut self.kind {
-            Kind::Mf(d) => d.push(data, &mut self.pic),
+            Kind::Mf(d) => {
+                let _busy = Busy::new(self.who, d.gpu.is_some(), d.n == 0);
+                #[cfg(test)]
+                while FREEZE.load(SeqCst) == self.who && self.who != 0 {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                d.push(data, &mut self.pic)
+            }
             Kind::Soft(d) => {
                 let Some(img) = d.decode(data)? else { return Ok(false) };
                 let ((w, h), (ys, us, vs)) = (img.dimensions(), img.strides());
@@ -350,5 +462,25 @@ impl Dec {
             Kind::Mf(_) => "windows",
             Kind::Soft(_) => "openh264",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn sleeping_pc_is_not_a_hang() {
+        let mk = |first| Work { n: 0, who: 1, gpu: false, first, ticks: 0, hung: false, told: false };
+        let was = AVOID.load(SeqCst);
+        let mut w = [mk(false), mk(true)];
+        for _ in 0..4 { tick(&mut w, false); }
+        tick(&mut w, true); // uyudu, uyandi
+        for _ in 0..HUNG { tick(&mut w, false); }
+        assert!(!w[0].hung && !w[1].hung);
+        tick(&mut w, false);
+        assert!(w[0].hung && !w[1].hung, "ilk cagriya daha uzun sure");
+        for _ in 0..HUNG_FIRST { tick(&mut w, false); }
+        assert!(w[1].hung);
+        AVOID.store(was, SeqCst);
     }
 }

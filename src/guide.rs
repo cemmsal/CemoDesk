@@ -115,7 +115,7 @@ impl St {
     }
 
     fn html(&self) -> String {
-        let mut o = format!("<!DOCTYPE html><html lang=\"tr\"><meta charset=\"utf-8\"><title>Rehber</title><style>\
+        let mut o = format!("<!DOCTYPE html><html lang=\"tr\"><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'\"><title>Rehber</title><style>\
             body{{font:17px/1.5 'Segoe UI',sans-serif;max-width:980px;margin:32px auto;padding:0 16px;color:#1b2230}}\
             h1{{font-size:26px}}section{{margin:34px 0;break-inside:avoid}}b{{color:#2f6bff}}\
             .r{{position:relative;margin-top:8px}}img,svg{{display:block;width:100%}}img{{border-radius:10px;border:1px solid #ccd}}svg{{position:absolute;inset:0;height:100%}}\

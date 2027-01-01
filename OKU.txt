@@ -8,6 +8,7 @@ BAĞLANMA
 3. Bağlanacak kişi numarayı yazıp "Bağlan"a basar.
 4. Paylaşan kişinin ekranında onay penceresi çıkar. İzni o verir.
 Bir kez bağlandığın kişi "Arkadaşların" listesine eklenir, sonra numara gerekmez.
+Sık bağlandığının yanındaki yıldıza bas, Favoriler sekmesinde görünür. 8 arkadaştan sonra arama kutusu çıkar.
 
 KAPATMA
 - Pencerenin X'i CemoDesk'i kapatmaz, saatin yanındaki simgelere indirir. Arkadaşların sana bağlanmak isteyince pencere kendiliğinden görünür.
@@ -18,7 +19,8 @@ KAPATMA
 ODA (arkadaş grubu)
 - "Oda aç"a bas, çıkan numarayı grubuna at. En fazla 10 kişi ekranını izler, bilgisayarını kullanamaz.
 - Girmek isteyeni sen kabul edersin. Çıkan kişi dönmek isterse yeniden sorulur.
-- Oda 1 saat açık kalır. Son 5 dakikada "1 saat uzat" çıkar, basmazsan kendiliğinden silinir.
+- Oda açarken ne kadar açık kalacağını seçersin: 15 dakikadan 8 saate kadar. Son 5 dakikada uzatmak isteyip istemediğin
+  sorulur, uzatmazsan kendiliğinden silinir.
 - Oda açılırken ne göstereceğini seçersin: bir ekran ya da tek pencere. Sonra "Gösterdiğimi değiştir" ile değişir.
   Tek pencere seçersen sadece o görünür, üstüne gelen bildirim ve pencereler yayına girmez. O pencere kapanınca yayın durur.
   Windows 10'da gösterilen pencerenin çevresinde sarı çerçeve çıkar, bu normaldir. Ses seçime bağlı değildir, açıksa hepsi gider.
@@ -28,13 +30,22 @@ ODA (arkadaş grubu)
   Gösteren kişinin sesi gitmez, sadece görüntüsü gider.
 - Oda açıkken CemoDesk penceresi yayında görünmez. Diğer pencerelerin ve bildirimlerin görünür.
 - Oda kapanınca numara, sohbet ve isimler silinir, kimse arkadaş listesine eklenmez.
-- Oda için herkeste 0.10 ya da yenisi olmalı.
+- Oda için herkeste 0.10 ya da yenisi olmalı. Sesli konuşma ve kayıt izni için 0.14 gerekir.
+
+SESLİ KONUŞMA (odada)
+- Mikrofonun her odada kapalı başlar, yalnızca sen açabilirsin. Mikrofon simgesine bas, konuş.
+- Simgenin yanındaki oktan hangi mikrofonun kullanılacağını seçersin. "Dene ve ayarla" ile önce kendin denersin.
+- Evde ses varsa "Yalnızca tuşa basınca gönder"i seç: sağ Ctrl'yi basılı tuttuğun sürece duyulursun. Tuş değiştirilebilir.
+- Arkadaşının arkasından ses geliyorsa: "Kendim için sustur" ile yalnızca sen duymazsın. "Mikrofonunu kapat" ile herkes için
+  kapanır ve kimin kapattığı sohbette yazar. Kimse başkasının mikrofonunu açamaz, kişi isterse kendisi yeniden açar.
+- Kulaklık önerilir. Hoparlör kullanıyorsan "Hoparlörden dinliyorum"u aç, yoksa arkadaşların kendi sesini duyabilir.
+- Konuşmalar hiçbir yere kaydedilmez, "Son 1 dakikayı kaydet" videosuna da girmez.
 
 GÜNCELLEME
 - Yeni sürüm çıkınca ana ekranda "Yeni sürüm hazır" kartı görünür. "Güncelle"ye basmadan hiçbir şey kurulmaz.
 - İnen dosyanın imzası denetlenir, uymayan dosya kurulmaz. Yeni sürüm açılamazsa eskisi yerinde kalır.
 - Bağlantı ya da oda sürerken güncellenmez. CemoDesk yönetici olarak açıksa önce normal açılması istenir.
-- Elle bakmak için: Ayarlar, "Güncelleme var mı?". Bunun için GitHub'a bağlanılır, kişisel bilgin gönderilmez.
+- Elle bakmak için: Ayarlar'ın sağ üstündeki güncelleme simgesi. Bunun için GitHub'a bağlanılır, kişisel bilgin gönderilmez.
 - Güncellemeden sonra klasörde bir süre "CemoDesk.cemodesk-onceki.exe" durur, sonraki açılışta kendiliğinden silinir.
 
 İSİMLER
@@ -50,14 +61,15 @@ GÖSTEREREK ANLATMA
 - Tam ekran çalışan bazı oyunlarda işaretler görünmeyebilir, oyunu pencere modunda aç.
 
 SON 1 DAKİKAYI KAYDETME
-- Ana ekrandaki "Son 1 dakikayı kaydet"i aç. Güzel bir an olunca "Kaydet"e bas ya da oyunda Ctrl + Alt + R yap.
+- Kendi ekranın için: oda açarken "Ben de kendi ekranımı kaydedebileyim"i aç. Güzel bir an olunca "Kaydet"e bas ya da oyunda Ctrl + Alt + R yap.
 - Video, Videolar > CemoDesk klasörüne iner. Kaydetmediğin sürece diske hiçbir şey yazılmaz, programdan çıkınca biriken silinir.
 - Herkes kendi bilgisayarında, kendi ekran kartıyla kaydeder. Açıkken 200-300 MB bellek kullanır.
 - Arkadaşının ekranını ancak o izin verirse kaydedebilirsin: üstteki kamera simgesine bas, onun ekranında izin penceresi çıkar.
   Bu izin o bağlantıyla biter. Her seferinde sorulmasın ya da hiç sorulmasın istersen Yetkiler'den kişi bazında seç.
   Bu izin CemoDesk'in kaydını engeller. Ekranını gören biri başka bir programla ya da telefonuyla yine de kaydedebilir.
 - Videoyu yalnızca kaydeden kişinin bilgisayarı oluşturur. Diğerlerine hiçbir şey inmez, görüntüleri yavaşlamaz.
-  Odada izlediğin ekran kaydedilemez.
+- Odada: oda sahibi açarken ya da sonradan "Odadakiler kaydedebilsin" diyebilir. Kapalıysa kamera simgesine basan kişi
+  oda sahibinden izin ister, izin verilirse yalnızca o kaydeder. Odada ekranını bir üye gösteriyorsa o görüntü kaydedilemez.
   İzin vermeyen birini ya da bir odayı izlerken kendi kaydın da duraklar.
 
 GÖRÜNÜM
@@ -66,6 +78,8 @@ GÖRÜNÜM
 BAĞLIYKEN
 - Bağlanan kişi: çubuk gizlidir, fareyi görüntünün üst kenarının ortasına götürünce açılır. Simgelerin üstüne gelince ne yaptıkları yazar, diğer ayarlar "..." menüsündedir.
 - Paylaşan kişi: kimin bağlı olduğunu yazan şerit birkaç saniye görünüp tamamen gizlenir. Fareyi ekranın üst kenarının ortasına götürünce geri gelir.
+- "Kontrol iste": fare iznin yoksa buna bas. Arkadaşının ekranında izin penceresi çıkar, kabul ederse fare ve klavyen çalışır.
+- Ses: karşıdaki bilgisayarın sesini hoparlör simgesiyle açıp kapatır, yanındaki çubukla kısıp açarsın. Bu yalnızca sende değişir.
 - Göz simgesi, "Sadece izle": yayın gibi izlersin. Görüntü en iyi kalitede gelir (1080p, 60 kareye kadar), fare ve klavyen karşıya gitmez. Aynı simgeyle geri dönersin.
   Fare iznin yoksa bu kalite kendiliğinden seçilir. İnternet yetmezse kendiliğinden 720p'ye iner.
 - Kesmek için şeritteki "Bağlantıyı kes" ya da Ctrl + Alt + K (oyunda da çalışır).
@@ -73,6 +87,7 @@ BAĞLIYKEN
 - Görüntü takılırsa "..." menüsünden "Akıcı (720p)" seç.
 - Alt+Tab ve Windows tuşu karşıda çalışır. Kendi pencerelerine dönmek için "..." menüsünden bunu kapat ya da görev çubuğuna tıkla.
 - Sağ alttaki "Sohbet"ten yazışabilirsiniz. Yazılanlar bağlantı bitince silinir.
+  Mesaj, bağlantı ve istek seslerini Ayarlar'dan ayrı ayrı kapatabilirsin.
 - Üstteki "gecikme" yazısının üstüne gelince görüntünün nerede beklediğini görürsün: karşı bilgisayar, internet ya da senin bilgisayarın.
 
 GÜVENLİK
@@ -80,7 +95,9 @@ GÜVENLİK
   Kabul ettiğin kişi teknik olarak IP adresini öğrenebilir.
 - Fare izni verdiğin kişi CemoDesk'in kendi düğmelerine basamaz: yetki, şifre ve onay yalnızca bilgisayarın başındakinde.
   Ama diğer programları kullanabilir. Fare iznini yalnızca güvendiğin kişiye ver.
-- Ayarlar > "Bağlantı geçmişi": kim, ne zaman, hangi izinle bağlandı. Yalnızca senin bilgisayarında durur, odalar yazılmaz.
+- Ayarlar > "Bağlantı geçmişi": kim, ne zaman, hangi izinle bağlandı; odana kim girdi, çıktı, kayıt ya da ekran izni aldı.
+  Yalnızca senin bilgisayarında durur, en fazla 1000 satır tutulur. Sohbet ve konuşmalar yazılmaz.
+  "Metin olarak kopyala" ile saklayabilirsin. Bu kendi notundur, resmî bir kanıt yerine geçmez.
 
 ARKADAŞ YETKİLERİ
 - Arkadaşının yanındaki ayar simgesine (Yetkiler) bas: her seferinde sor, otomatik kabul et ya da engelle.

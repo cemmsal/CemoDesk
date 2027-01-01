@@ -9,6 +9,8 @@ mod fast;
 #[path = "../../../src/proto.rs"]
 #[allow(dead_code)]
 mod proto;
+#[path = "../../../src/safe.rs"]
+mod safe;
 
 /// PC'de pano.rs'ten gelen tek sayi: en buyuk mesaj boyu iki tarafta ayni olmali.
 mod clip {
@@ -23,7 +25,7 @@ mod update {
 
 /// PC'deki net.rs'in, ortak dosyalarin kullandigi kadari.
 mod net {
-    use iroh::{Endpoint, SecretKey, endpoint::{QuicTransportConfig, presets}};
+    use iroh::{SecretKey, endpoint::QuicTransportConfig};
     use std::{sync::Mutex, time::Duration};
 
     pub const APPROVAL_SECS: u64 = 60;
@@ -43,7 +45,7 @@ mod net {
             .default_path_max_idle_timeout(Duration::from_secs(9))
             .default_path_keep_alive_interval(Duration::from_secs(3))
             .build();
-        Endpoint::builder(presets::N0).secret_key(key).alpns(vec![crate::proto::ALPN.to_vec()]).transport_config(t)
+        crate::safe::base().secret_key(key).alpns(vec![crate::proto::ALPN.to_vec()]).transport_config(t)
     }
 }
 
