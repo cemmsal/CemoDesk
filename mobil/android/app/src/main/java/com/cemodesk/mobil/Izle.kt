@@ -1,5 +1,15 @@
 package com.cemodesk.mobil
 
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
+import kotlin.math.roundToInt
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.activity.compose.BackHandler
@@ -139,7 +149,8 @@ fun Izle(ana: Ana?) = BoxWithConstraints(Modifier.fillMaxSize().background(Color
             Row(Modifier.hap(), Arrangement.spacedBy(8.dp)) {
                 if (Uyg.d.ekranlar > 1) Yuvarlak("Monitör değiştir", Koyu.yumusak, bas = { dokunma++; Uyg.emir(Cekirdek.EKRAN, (Uyg.d.ekran + 1) % Uyg.d.ekranlar) }) { Yazi("${Uyg.d.ekran + 1}", boy = 18.sp, renk = Color.White, kalin = FontWeight.Bold) }
                 Yuvarlak("Sohbet", if (sohbet) Koyu.mavi else Koyu.yumusak, bas = { dokunma++; sohbet = !sohbet }) { Ikon(Simge.mesaj, renk = Color.White) }
-                if (!Uyg.d.oda) Yuvarlak("Görüntü kalitesi", Koyu.yumusak, bas = { panel = true }) { Ikon(Simge.kalite, renk = Color.White) }
+                Yuvarlak(if (Uyg.sesAcik) "Sesi kapat" else "Sesi aç", Koyu.yumusak, bas = { dokunma++; Uyg.sesAc(!Uyg.sesAcik) }) { Ikon(if (Uyg.sesVar) Simge.ses else Simge.sessiz, renk = Color.White) }
+                Yuvarlak("Görüntü ve ses", Koyu.yumusak, bas = { panel = true }) { Ikon(Simge.kalite, renk = Color.White) }
                 Yuvarlak("Dikey görünüme dön", Koyu.yumusak, bas = { ana?.yon(false) }) { Ikon(Simge.kucuk, renk = Color.White) }
             }
         }
@@ -154,7 +165,8 @@ fun Izle(ana: Ana?) = BoxWithConstraints(Modifier.fillMaxSize().background(Color
             Kart(kose = 28.dp, ic = PaddingValues(horizontal = 6.dp, vertical = 10.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (Uyg.d.ekranlar > 1) Arac("Monitör", { Uyg.emir(Cekirdek.EKRAN, (Uyg.d.ekran + 1) % Uyg.d.ekranlar) }, Modifier.weight(1f)) { Yazi("${Uyg.d.ekran + 1}", boy = 18.sp, kalin = FontWeight.Bold) }
-                    if (!Uyg.d.oda) Arac("Kalite", { panel = true }, Modifier.weight(1f)) { Ikon(Simge.kalite) }
+                    Arac(if (Uyg.sesAcik) "Ses" else "Ses kapalı", { Uyg.sesAc(!Uyg.sesAcik) }, Modifier.weight(1f)) { Ikon(if (Uyg.sesVar) Simge.ses else Simge.sessiz) }
+                    Arac("Ayar", { panel = true }, Modifier.weight(1f)) { Ikon(Simge.kalite) }
                     Arac("Tam ekran", { ana?.yon(true) }, Modifier.weight(1f)) { Ikon(Simge.tam) }
                 }
             }
@@ -195,8 +207,10 @@ private fun Arac(ad: String, bas: () -> Unit, m: Modifier, ic: @Composable () ->
 @Composable
 private fun Sohbet(m: Modifier) {
     val r = LocalRenk.current
-    var y by rememberSaveable { mutableStateOf("") }
-    val gonder = { if (y.isNotBlank()) { Uyg.yaz(y.trim()); y = "" } }
+    val y = Uyg.taslak
+    // Kopukken yazilan kaybolmasin: kutuda kalir, baglanti donunce gonderilir.
+    val acik = Uyg.d.asama == "izliyor"
+    val gonder = { if (acik && y.isNotBlank()) { Uyg.yaz(y.trim()); Uyg.taslak = "" } }
     Column(m, Arrangement.spacedBy(10.dp)) {
         Yazi(if (Uyg.d.oda) "Sohbeti odadaki ${Uyg.d.odadakiler.size} kişi görür" else "Sohbeti yalnızca ikiniz görürsünüz", Modifier.fillMaxWidth(), 13.sp, r.soluk, orta = true, satir = 1)
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), reverseLayout = true, verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom)) {
@@ -208,9 +222,33 @@ private fun Sohbet(m: Modifier) {
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Alan(y, { y = it.take(300) }, "Mesaj yaz", Modifier.weight(1f), 16.sp, 48.dp, tus = KeyboardOptions(imeAction = ImeAction.Send), islem = KeyboardActions(onSend = { gonder() }))
-            Yuvarlak("Gönder", r.mavi, 48.dp, { gonder() }) { Ikon(Simge.gonder, 20.dp, Color.White) }
+            Alan(y, { Uyg.taslak = it.take(300) }, "Mesaj yaz", Modifier.weight(1f), 16.sp, 48.dp, tus = KeyboardOptions(imeAction = ImeAction.Send), islem = KeyboardActions(onSend = { gonder() }))
+            Yuvarlak(if (acik) "Gönder" else "Bağlantı bekleniyor", if (acik) r.mavi else r.soluk, 48.dp, { gonder() }) { Ikon(Simge.gonder, 20.dp, Color.White) }
         }
+    }
+}
+
+@Composable
+private fun Surgu(deger: Int, m: Modifier, sec: (Int) -> Unit) {
+    val r = LocalRenk.current
+    val son by rememberUpdatedState(sec)
+    Canvas(m.height(48.dp).semantics {
+        contentDescription = "Ses düzeyi"
+        progressBarRangeInfo = ProgressBarRangeInfo(deger.toFloat(), 0f..100f)
+        setProgress { son(it.roundToInt()); true }
+    }.pointerInput(Unit) {
+        val yer = { x: Float -> son(((x - 12.dp.toPx()) / (size.width - 24.dp.toPx()) * 100).roundToInt().coerceIn(0, 100)) }
+        awaitEachGesture {
+            val p = awaitFirstDown(); p.consume(); yer(p.position.x)
+            drag(p.id) { it.consume(); yer(it.position.x) }
+        }
+    }) {
+        val (k, y) = 12.dp.toPx() to size.height / 2
+        val x = k + (size.width - 2 * k) * deger / 100
+        drawLine(r.yumusak, Offset(k, y), Offset(size.width - k, y), 6.dp.toPx(), StrokeCap.Round)
+        if (deger > 0) drawLine(r.mavi, Offset(k, y), Offset(x, y), 6.dp.toPx(), StrokeCap.Round)
+        drawCircle(r.mavi, k, Offset(x, y))
+        drawCircle(Color.White, k * .45f, Offset(x, y))
     }
 }
 
@@ -220,9 +258,15 @@ private fun BoxScope.Kalite(kapat: () -> Unit) {
     Box(Modifier.fillMaxSize().background(Color(0x66000000)).pointerInput(Unit) { detectTapGestures { kapat() } })
     val s = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)
     Column(Modifier.align(Alignment.BottomCenter).widthIn(max = 520.dp).fillMaxWidth().clip(s).background(r.kart).border(1.dp, r.cizgi, s).pointerInput(Unit) { detectTapGestures { } }.navigationBarsPadding().padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 18.dp)) {
-        Yazi("Görüntü kalitesi", boy = 20.sp, kalin = FontWeight.Bold)
-        listOf(Triple(4, "Otomatik", "En iyisi, internetine göre kendisi ayarlar"), Triple(2, "Akıcı", "720p, önce kare hızı"), Triple(3, "Tasarruf", "540p, daha az internet harcar")).forEachIndexed { i, (v, a, n) ->
-            if (i > 0) Cizgi()
+        Yazi(if (Uyg.d.oda) "Ses" else "Görüntü ve ses", boy = 20.sp, kalin = FontWeight.Bold)
+        Row(Modifier.fillMaxWidth().heightIn(min = 62.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+            Ikon(if (Uyg.sesVar) Simge.ses else Simge.sessiz)
+            if (Uyg.d.ses) Surgu(if (Uyg.sesAcik) Uyg.duzey else 0, Modifier.weight(1f)) { Uyg.sesDuzeyi(it) }
+            else Yazi("${Uyg.kime.ifEmpty { "Arkadaşın" }} sesini paylaşmıyor", Modifier.weight(1f), 15.sp, r.soluk)
+        }
+        // Odada kaliteyi oda sahibinin bilgisayari ayarlar.
+        if (!Uyg.d.oda) listOf(Triple(4, "Otomatik", "En iyisi, internetine göre kendisi ayarlar"), Triple(2, "Akıcı", "720p, önce kare hızı"), Triple(3, "Tasarruf", "540p, daha az internet harcar")).forEach { (v, a, n) ->
+            Cizgi()
             Row(Modifier.fillMaxWidth().clickable(role = Role.RadioButton) { Uyg.kaliteSec(v); kapat() }.heightIn(min = 62.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) { Yazi(a, kalin = FontWeight.SemiBold); Yazi(n, boy = 13.sp, renk = r.soluk) }
                 Box(Modifier.size(24.dp).clip(CircleShape).border(if (Uyg.kalite == v) 8.dp else 2.dp, if (Uyg.kalite == v) r.mavi else r.kapali, CircleShape))

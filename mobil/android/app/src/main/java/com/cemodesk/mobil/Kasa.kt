@@ -26,12 +26,11 @@ class Kasa(ctx: Context) {
         return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply { init(u) }.generateKey()
     }
 
-    private fun koy(k: String, v: ByteArray) {
+    /** Donen: gercekten yazildi mi. Guvenlik cipi gecici olarak calismayabilir. */
+    private fun koy(k: String, v: ByteArray): Boolean = runCatching {
         val c = Cipher.getInstance(MOD).apply { init(Cipher.ENCRYPT_MODE, anahtar()); updateAAD(k.toByteArray()) }
         d.edit().putString(k, Base64.encodeToString(c.iv + c.doFinal(v), Base64.NO_WRAP)).commit()
-    }
-
-    private fun al(k: String): ByteArray? = runCatching { oku(k) }.getOrNull()
+    }.getOrDefault(false)
 
     private fun oku(k: String): ByteArray? {
         val b = Base64.decode(d.getString(k, null) ?: return null, Base64.NO_WRAP)
@@ -51,15 +50,19 @@ class Kasa(ctx: Context) {
         return Cekirdek.yeniAnahtar()!!
     }
 
-    fun arkadaslar(): List<Arkadas> = runCatching {
-        val a = JSONArray(String(al("arkadaslar") ?: return emptyList()))
+    /** null: su an okunamadi. Bos liste sanilip eskisinin ustune yazilmamali. */
+    fun arkadaslar(): List<Arkadas>? = runCatching {
+        val b = runCatching { oku("arkadaslar") }
+        // Bu telefonun anahtariyla acilmasi artik mumkun degilse bastan baslanir.
+        b.exceptionOrNull()?.let { return if (it is javax.crypto.AEADBadTagException) emptyList() else null }
+        val a = JSONArray(String(b.getOrNull() ?: return emptyList()))
         List(a.length()) { i -> a.getJSONObject(i).let { Arkadas(it.getString("id"), it.getString("ad"), it.optString("sifre"), it.optLong("son"), it.optBoolean("favori")) } }
-    }.getOrDefault(emptyList())
+    }.getOrNull()
 
-    fun arkadaslar(l: List<Arkadas>) {
+    fun arkadaslar(l: List<Arkadas>): Boolean {
         val a = JSONArray()
         l.forEach { a.put(JSONObject().put("id", it.id).put("ad", it.ad).put("sifre", it.sifre).put("son", it.son).put("favori", it.favori)) }
-        koy("arkadaslar", a.toString().toByteArray())
+        return koy("arkadaslar", a.toString().toByteArray())
     }
 
     fun sayi(k: String, yoksa: Int) = d.getInt(k, yoksa)

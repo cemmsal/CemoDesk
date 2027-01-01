@@ -10,8 +10,15 @@ pub const ROOM_ALPN: &[u8] = b"cemotex-oda/4";
 pub const CAP_ASK: u8 = 1;
 pub const CAP_VOICE: u8 = 2;
 pub const CAP_CAM: u8 = 4;
+pub const CAP_AWAY: u8 = 8;
+/// Dosya ve pano resmi (bkz. bulk.rs).
+pub const CAP_BULK: u8 = 16;
+/// Arka plandaki telefon en fazla bu kadar beklenir, sn.
+pub const MAX_AWAY: u16 = 300;
+/// "Koptu, geri gel" kapanis kodu. Diger kodlar bilerek kesildi demektir.
+pub const LOST: u32 = 77;
 #[cfg(windows)]
-pub const CAPS: u8 = CAP_ASK | CAP_VOICE | CAP_CAM;
+pub const CAPS: u8 = CAP_ASK | CAP_VOICE | CAP_CAM | CAP_AWAY | CAP_BULK;
 #[cfg(not(windows))]
 pub const CAPS: u8 = 0;
 /// Odadan ayrilma nedenleri (baglanti kapanis metni).
@@ -72,6 +79,8 @@ pub enum ToHost {
     /// Kameram acik mi, digerlerinin kameralarini goruyor muyum? (CAP_CAM)
     /// `nth`: kacinci acilis; kamera karelerinin etiketi de budur, eski acilisin yoldaki kareleri ayrilir.
     Cam { on: bool, see: bool, nth: u8 },
+    /// Telefon uygulamasi arka plana gecti: baglanti koparsa bu kadar saniye sormadan donebileyim. 0: dondum. (CAP_AWAY)
+    Away(u16),
 }
 
 /// Bir karenin karsi taraftaki masrafi, ms.

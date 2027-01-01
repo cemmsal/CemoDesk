@@ -17,6 +17,8 @@ cek 4-numara $E=numara
 cek 5-ayar $E=ayar
 cek 6-ad $E=ad
 cek 7-onay $E=onay
+cek 7b-soru $E=soru $T=1
+cek 7c-benzer $E=benzer
 cek 8-kapandi $E=kapandi
 BEKLE=6 cek 9-dikey $E=izle $V="$K"
 BEKLE=6 cek 10-dikey-acik $E=izle $T=1 $V="$K"

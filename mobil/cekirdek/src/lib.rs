@@ -1,8 +1,11 @@
-//! CemoDesk telefon cekirdegi. Asagidaki uc dosya PC programininkiyle aynidir, kopyasi yoktur:
+//! CemoDesk telefon cekirdegi. Asagidaki dosyalar PC programininkiyle aynidir, kopyasi yoktur:
 //! onay, sifre, numara ve IP gizleme iki tarafta da tek yerden degisir.
 #[path = "../../../src/code.rs"]
 #[allow(dead_code)]
 mod code;
+#[path = "../../../src/jitter.rs"]
+#[allow(dead_code)]
+mod jitter;
 #[path = "../../../src/fast.rs"]
 #[allow(dead_code)]
 mod fast;
@@ -56,3 +59,4 @@ mod ios;
 #[cfg(any(target_os = "android", target_vendor = "apple", test))]
 mod kopru;
 pub mod izle;
+pub mod ses;

@@ -1,7 +1,7 @@
 import Foundation
 import Security
 
-enum Emir: Int32 { case bitir = 0, yeniCozucu, duraklat, surdur, ekran, kalite, agDegisti }
+enum Emir: Int32 { case bitir = 0, yeniCozucu, duraklat, surdur, ekran, kalite, agDegisti, ses, duzey, cevap }
 
 /// Rust cekirdegi (mobil/cekirdek). Bekletebilen cagrilar tek siradan gecer, arayuz durmaz.
 enum Cekirdek {
@@ -13,7 +13,7 @@ enum Cekirdek {
         return Data(bytes: p, count: strlen(p))
     }
 
-    static func emir(_ n: Emir, _ v: Int = 0) { sira.async { cemo_emir(n.rawValue, Int32(v)) } }
+    static func emir(_ n: Emir, _ v: Int = 0) { sira.async { cemo_emir(n.rawValue, Int32(clamping: v)) } }
 }
 
 struct Arkadas: Codable, Identifiable, Equatable {
@@ -36,11 +36,12 @@ enum Kasa {
         return (r as? Data, d)
     }
 
-    static func koy(_ k: String, _ v: Data) {
+    /// Donen: gercekten yazildi mi. Telefon kilitliyken yazilamaz.
+    @discardableResult static func koy(_ k: String, _ v: Data) -> Bool {
         let yeni: [CFString: Any] = [kSecValueData: v, kSecAttrAccessible: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
-        if SecItemUpdate(sorgu(k) as CFDictionary, yeni as CFDictionary) == errSecItemNotFound {
-            SecItemAdd(sorgu(k).merging(yeni) { $1 } as CFDictionary, nil)
-        }
+        var d = SecItemUpdate(sorgu(k) as CFDictionary, yeni as CFDictionary)
+        if d == errSecItemNotFound { d = SecItemAdd(sorgu(k).merging(yeni) { $1 } as CFDictionary, nil) }
+        return d == errSecSuccess
     }
 
     /// Karsi taraf seni bu anahtardan tanir. Yalnizca hic yoksa uretilip kaydedilir; okunamadiysa eskisi ezilmez.
@@ -53,6 +54,13 @@ enum Kasa {
         return k
     }
 
-    static func arkadaslar() -> [Arkadas] { al("arkadaslar").0.flatMap { try? JSONDecoder().decode([Arkadas].self, from: $0) } ?? [] }
-    static func arkadaslar(_ l: [Arkadas]) { if let d = try? JSONEncoder().encode(l) { koy("arkadaslar", d) } }
+    /// nil: su an okunamadi. Bos liste sanilip eskisinin ustune yazilmamali.
+    static func arkadaslar() -> [Arkadas]? {
+        let (v, d) = al("arkadaslar")
+        if d == errSecItemNotFound { return [] }
+        guard d == errSecSuccess, let v else { return nil }
+        if let l = try? JSONDecoder().decode([Arkadas].self, from: v) { return l }
+        return koy("arkadaslar-bozuk", v) ? [] : nil // eskisi silinmesin; liste bastan baslar
+    }
+    static func arkadaslar(_ l: [Arkadas]) -> Bool { (try? JSONEncoder().encode(l)).map { koy("arkadaslar", $0) } ?? false }
 }

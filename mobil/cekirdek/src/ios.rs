@@ -50,6 +50,11 @@ pub unsafe extern "C" fn cemo_kare(p: *mut u8, n: usize, ms: i32) -> i64 {
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn cemo_ses(p: *mut i16, kare: i32) -> bool {
+    unsafe { kopru::ses(p, kare.max(0) as usize) }
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn cemo_cozuldu(seq: u32) -> bool {
     IZ.get().is_some_and(|i| i.cozuldu(seq))
 }

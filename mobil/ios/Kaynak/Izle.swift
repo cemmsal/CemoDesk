@@ -8,6 +8,8 @@ struct Izle: View {
     @State private var panel = false
     @State private var soru = false
     @State private var sohbet = true
+    /// Yazilip henuz gonderilmemis mesaj: telefon cevrilince kaybolmasin.
+    @State private var taslak = ""
     @State private var dokunma = 0
     @State private var oran: CGFloat = 16 / 9
     @State private var buyut: CGFloat = 1
@@ -53,7 +55,7 @@ struct Izle: View {
             if ProcessInfo.processInfo.environment["CEMO_PANEL"] != nil { panel = true }
             #endif
         }
-        .sheet(isPresented: $panel) { Kalite().environment(\.renk, r).presentationDetents([.height(370)]).presentationDragIndicator(.visible) }
+        .sheet(isPresented: $panel) { Kalite().environment(\.renk, r).presentationDetents([.height(u.d.oda ? 220 : 440)]).presentationDragIndicator(.visible) }
         .alert("İzlemeyi bitir?", isPresented: $soru) {
             Button("Devam et", role: .cancel) {}
             Button("Bitir", role: .destructive) { u.bitir() }
@@ -77,11 +79,12 @@ struct Izle: View {
 
     @ViewBuilder private var perde: some View {
         if u.d.asama == "kopuk" || u.d.gizli {
-            let kara = u.d.gizli && u.d.asama != "kopuk"
+            // Karartilmisken baglanti kopsa da altindaki son goruntu aralanmaz.
+            let kara = u.d.gizli, kopuk = u.d.asama == "kopuk"
             ZStack {
                 Color(hex: 0x080B12).opacity(kara ? 1 : 0.78)
                 VStack(spacing: 3) {
-                    Text(kara ? "Ekranını kararttı" : "Yeniden bağlanıyor").font(.headline)
+                    Text(kopuk ? "Yeniden bağlanıyor" : "Ekranını kararttı").font(.headline)
                     Text(kara ? "Birazdan döner" : "Bir şey yapman gerekmiyor").font(.subheadline).opacity(0.85)
                 }
                 .foregroundStyle(.white)
@@ -115,7 +118,8 @@ struct Izle: View {
                     HStack(spacing: 8) {
                         if u.d.ekranlar > 1 { Yuvarlak(ad: "Monitör değiştir", zemin: Renk.koyu.yumusak, bas: monitor) { Text("\(u.d.ekran + 1)").font(.headline) } }
                         Yuvarlak(ad: "Sohbet", zemin: sohbet ? Renk.koyu.mavi : Renk.koyu.yumusak, bas: { dokunma += 1; sohbet.toggle() }) { Image(systemName: "bubble.left") }
-                        if !u.d.oda { Yuvarlak(ad: "Görüntü kalitesi", zemin: Renk.koyu.yumusak, bas: { panel = true }) { Image(systemName: "chart.bar") } }
+                        Yuvarlak(ad: u.sesAcik ? "Sesi kapat" : "Sesi aç", zemin: Renk.koyu.yumusak, bas: { dokunma += 1; u.sesAcik.toggle() }) { Image(systemName: u.sesVar ? "speaker.wave.2" : "speaker.slash") }
+                        Yuvarlak(ad: "Görüntü ve ses", zemin: Renk.koyu.yumusak, bas: { panel = true }) { Image(systemName: "chart.bar") }
                         Yuvarlak(ad: "Dikey görünüme dön", zemin: Renk.koyu.yumusak, bas: { Temsilci.yon(.portrait) }) { Image(systemName: "arrow.down.right.and.arrow.up.left") }
                     }
                 }
@@ -135,11 +139,12 @@ struct Izle: View {
             }
             .padding(.horizontal, 16).frame(height: bas).padding(.top, k.top).offset(y: menu ? 0 : -(k.top + 110))
             VStack(spacing: 12) {
-                SohbetAlani()
+                SohbetAlani(y: $taslak)
                 Kart(kose: 28, ic: .init(top: 10, leading: 6, bottom: 10, trailing: 6)) {
                     HStack(spacing: 4) {
                         if u.d.ekranlar > 1 { arac("Monitör", monitor) { Text("\(u.d.ekran + 1)").font(.headline) } }
-                        if !u.d.oda { arac("Kalite", { panel = true }) { Image(systemName: "chart.bar") } }
+                        arac(u.sesAcik ? "Ses" : "Ses kapalı", { u.sesAcik.toggle() }) { Image(systemName: u.sesVar ? "speaker.wave.2" : "speaker.slash") }
+                        arac("Ayar", { panel = true }) { Image(systemName: "chart.bar") }
                         arac("Tam ekran", { Temsilci.yon(.landscape) }) { Image(systemName: "arrow.up.left.and.arrow.down.right") }
                     }
                 }
@@ -177,8 +182,10 @@ private struct Baglanti: View {
 private struct SohbetAlani: View {
     @EnvironmentObject private var u: Uyg
     @Environment(\.renk) private var r
-    @State private var y = ""
-    private func gonder() { let t = y.trimmingCharacters(in: .whitespacesAndNewlines); if !t.isEmpty { u.yaz(String(t.prefix(300))); y = "" } }
+    @Binding var y: String
+    /// Kopukken yazilan kaybolmasin: kutuda kalir, baglanti donunce gonderilir.
+    private var acik: Bool { u.d.asama == "izliyor" }
+    private func gonder() { guard acik else { return }; let t = y.trimmingCharacters(in: .whitespacesAndNewlines); if !t.isEmpty { u.yaz(String(t.prefix(300))); y = "" } }
     var body: some View {
         VStack(spacing: 10) {
             Text(u.d.oda ? "Sohbeti odadaki \(u.d.odadakiler.count) kişi görür" : "Sohbeti yalnızca ikiniz görürsünüz").font(.footnote).foregroundStyle(r.soluk).lineLimit(1)
@@ -189,12 +196,12 @@ private struct SohbetAlani: View {
                     }
                     .scrollDismissesKeyboard(.interactively)
                     .onAppear { p.scrollTo(u.d.sohbet.count - 1, anchor: .bottom) }
-                    .onChange(of: u.d.sohbet.count) { n in withAnimation { p.scrollTo(n - 1, anchor: .bottom) } }
+                    .onChange(of: u.d.sohbet) { l in withAnimation { p.scrollTo(l.count - 1, anchor: .bottom) } }
                 }
             }
             HStack(spacing: 8) {
                 TextField("Mesaj yaz", text: $y).submitLabel(.send).onSubmit(gonder).frame(minHeight: 28).modifier(Alan())
-                Yuvarlak(ad: "Gönder", zemin: r.mavi, boy: 48, bas: gonder) { Image(systemName: "paperplane") }
+                Yuvarlak(ad: acik ? "Gönder" : "Bağlantı bekleniyor", zemin: acik ? r.mavi : r.soluk, boy: 48, bas: gonder) { Image(systemName: "paperplane") }
             }
         }
     }
@@ -214,9 +221,17 @@ private struct Kalite: View {
     @Environment(\.renk) private var r
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Görüntü kalitesi").font(.title3.bold()).padding(.bottom, 6)
-            ForEach([(4, "Otomatik", "En iyisi, internetine göre kendisi ayarlar"), (2, "Akıcı", "720p, önce kare hızı"), (3, "Tasarruf", "540p, daha az internet harcar")], id: \.0) { v, a, n in
-                if v != 4 { r.cizgi.frame(height: 1) }
+            Text(u.d.oda ? "Ses" : "Görüntü ve ses").font(.title3.bold())
+            HStack(spacing: 14) {
+                Image(systemName: u.sesVar ? "speaker.wave.2" : "speaker.slash").frame(width: 28)
+                if u.d.ses {
+                    Slider(value: Binding(get: { Double(u.sesAcik ? u.duzey : 0) }, set: { u.duzey = Int($0.rounded()) }), in: 0...100).tint(r.mavi).accessibilityLabel("Ses düzeyi")
+                } else { Text("\(u.kime.isEmpty ? "Arkadaşın" : u.kime) sesini paylaşmıyor").font(.subheadline).foregroundStyle(r.soluk) }
+            }
+            .frame(minHeight: 62)
+            // Odada kaliteyi oda sahibinin bilgisayari ayarlar.
+            if !u.d.oda { ForEach([(4, "Otomatik", "En iyisi, internetine göre kendisi ayarlar"), (2, "Akıcı", "720p, önce kare hızı"), (3, "Tasarruf", "540p, daha az internet harcar")], id: \.0) { v, a, n in
+                r.cizgi.frame(height: 1)
                 Button { u.kaliteSec(v); kapat() } label: {
                     HStack {
                         VStack(alignment: .leading) { Text(a).fontWeight(.semibold); Text(n).font(.footnote).foregroundStyle(r.soluk) }
@@ -226,7 +241,7 @@ private struct Kalite: View {
                     .frame(minHeight: 62)
                 }
                 .buttonStyle(Basma()).accessibilityAddTraits(u.kalite == v ? .isSelected : [])
-            }
+            } }
             Text("Şu an \(u.olcum.kare) kare/sn, \(u.olcum.ms) ms gecikme, \(u.olcum.mbit.formatted(.number.precision(.fractionLength(1)).locale(Locale(identifier: "tr")))) Mbit\nAçıldığından beri \(u.olcum.toplamMb) MB")
                 .font(.footnote).foregroundStyle(r.soluk).padding(12).frame(maxWidth: .infinity, alignment: .leading).background(r.alan, in: RoundedRectangle(cornerRadius: 16)).padding(.top, 8)
         }

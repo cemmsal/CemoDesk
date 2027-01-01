@@ -1,6 +1,6 @@
 [package]
 name = "cemo_cekirdek"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "CemoDesk telefon cekirdegi: PC ile ayni baglanti kodu, yalnizca izler."
 
@@ -13,6 +13,7 @@ crate-type = ["cdylib", "staticlib", "rlib"]
 anyhow = "1.0.105"
 argon2 = "0.6.0"
 n0-future = "0.3.2"
+opusic-c = "1.6.1"
 iroh = "1.7"
 postcard = { version = "1.2.0", features = ["use-std"] }
 rand = "0.10.5"

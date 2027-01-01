@@ -143,6 +143,50 @@ pub fn hidden() -> bool {
     !h.is_invalid() && HID.load(SeqCst) && unsafe { !IsWindowVisible(h).as_bool() }
 }
 
+/// Pencere ekranda mi (gizli ya da kucultulmus degil)?
+pub fn showing() -> bool {
+    let h = main_window();
+    !h.is_invalid() && unsafe { IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() }
+}
+
+/// Windows ile acilis: pencere hic gorunmeden saatin yanina iner. eframe ilk kareden sonra pencereyi
+/// gosterir, bu yuzden o ana kadar ortulu tutulur.
+pub fn start_hidden() {
+    use windows::Win32::Graphics::Dwm::*;
+    let cloak = |on: bool| unsafe {
+        let v = windows::core::BOOL::from(on);
+        let _ = DwmSetWindowAttribute(main_window(), DWMWA_CLOAK, (&raw const v).cast(), 4);
+    };
+    cloak(true);
+    std::thread::spawn(move || {
+        let until = |sec: u64, ok: &dyn Fn() -> bool| {
+            let t = std::time::Instant::now();
+            while !ok() && t.elapsed().as_secs() < sec {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            ok()
+        };
+        let seen = || unsafe { IsWindowVisible(main_window()).as_bool() };
+        // Simge konamazsa program gorunmeden calismasin: pencere normal acilir.
+        if until(20, &seen) && until(60, &|| READY.load(SeqCst)) && ASKED.load(SeqCst) == 0 {
+            HID.store(true, SeqCst);
+            unsafe { let _ = ShowWindowAsync(main_window(), SW_HIDE); }
+            until(5, &|| !seen());
+            // Gizlenirken gelen istek kacmasin.
+            match ASKED.load(SeqCst) {
+                0 => {}
+                n => surface(n == 1),
+            }
+        }
+        cloak(false);
+    });
+}
+
+/// Ayni kimlikle acik kopya var mi? Penceresine dokunmaz.
+pub fn running(key: &str) -> bool {
+    unsafe { FindWindowW(CLASS, &title(key)).is_ok() }
+}
+
 /// Kullanici istedi: pencere one gelir. false: pencereye ulasilamadi.
 fn open() -> bool {
     unsafe { PostMessageW(Some(main_window()), show_message(), WPARAM(0), LPARAM(0)).is_ok() }

@@ -1,5 +1,5 @@
 //! Baglanti kurma, parola + onay, goruntu ve girdi akisi.
-use crate::{audio, cam::{self, Camera}, capture, clip::Clip, code, codec, dec, input::Injector, perm::*, proto::*, rate::Rate, voice::{self, Voice}};
+use crate::{audio, bulk::Desk, cam::{self, Camera}, capture, clip::{Clip, News}, code, codec, dec, input::Injector, perm::*, proto::*, rate::Rate, voice::{self, Voice}};
 use anyhow::{Context, Result, anyhow, bail};
 use iroh::{Endpoint, EndpointId, SecretKey, endpoint::{Connection, ConnectionError, QuicTransportConfig}};
 use std::{
@@ -75,8 +75,12 @@ pub const STALL: Duration = Duration::from_secs(25);
 
 /// Kopan oturuma bu sure icinde sorulmadan donulebilir.
 const RESUME: Duration = Duration::from_secs(30);
-/// "Koptu, geri gel" kapanis kodu. Diger kodlar bilerek kesildi demektir.
-pub const LOST: u32 = 77;
+pub use crate::proto::LOST;
+
+/// Arka plandaki telefonun en gec ne zamana kadar beklenecegi. 0: one dondu.
+pub fn until(secs: u16) -> Option<Instant> {
+    (secs > 0).then(|| Instant::now() + Duration::from_secs(secs.min(MAX_AWAY).into()))
+}
 
 /// Baglanti bilerek mi kesildi, yoksa ag yuzunden mi koptu?
 pub fn lost(why: Option<&ConnectionError>) -> bool {
@@ -175,6 +179,8 @@ pub struct HostSession {
     pub ask_control: Arc<Ask>,
     /// Bilerek kesildi: yeniden baglanma hakki yok.
     pub ended: Arc<AtomicBool>,
+    /// Dosya alisverisi.
+    pub desk: Arc<Desk>,
     #[cfg(test)]
     pub clip: Arc<Clip>,
 }
@@ -256,7 +262,15 @@ fn cut(conn: &Connection, control: &AtomicBool, ended: &AtomicBool) {
 }
 
 /// Kopan oturumun geri donus hakki; kimlige bagli ve tek kullanimlik.
-pub struct Ticket { id: EndpointId, grant: Grant, until: Instant }
+/// `name`: telefon arka plandayken koptuysa kim oldugu; ana ekranda gorunur, beklemek istemeyen vazgecer.
+pub struct Ticket { id: EndpointId, grant: Grant, pub until: Instant, pub name: Option<String> }
+
+#[cfg(feature = "onizleme")]
+impl Ticket {
+    pub fn sample(name: String) -> Self {
+        Self { id: SecretKey::generate().public(), grant: Grant { control: false, clip: false, sound: false, record: false }, until: Instant::now() + Duration::from_secs(272), name: Some(name) }
+    }
+}
 
 #[derive(Debug, PartialEq)]
 enum Admit { Ask, Enter(Grant) }
@@ -288,6 +302,8 @@ pub struct ViewSession {
     pub voice: Option<Arc<Voice>>,
     /// Odadaki kameralar.
     pub cam: Option<Arc<Camera>>,
+    /// Dosya alisverisi; odada yoktur.
+    pub desk: Option<Arc<Desk>>,
 }
 
 /// Izleyenin gozunden oda.
@@ -373,6 +389,11 @@ pub struct Shared {
     /// Izledigim goruntunun ustundeki isaretler (bkz. point.rs).
     pub marks: Mutex<crate::point::Board>,
     pub log: std::sync::OnceLock<crate::history::Log>,
+    /// Hangi arkadaslarim cevrimici (bkz. near.rs).
+    pub near: crate::near::Near,
+    pub pasted: crate::clip::Pasted,
+    /// Inen dosyalar ve uyarilari; baglanti bitse de kullanici gorur.
+    pub files: Mutex<Vec<crate::bulk::Told>>,
     /// Sonraki oturum icin hazir dogrudan uc nokta (bkz. fast.rs).
     pub spare: Mutex<Option<crate::fast::Fast>>,
     #[cfg(test)]
@@ -408,7 +429,7 @@ impl Shared {
     }
     pub fn renew_code(&self) {
         let mut s = self.lock();
-        (s.code, s.code_ready, s.bad) = (code::new_code(), false, 0);
+        (s.code, s.code_ready, s.bad, s.ticket) = (code::new_code(), false, 0, None);
         // Eski numarayla gelen ve onay bekleyen istek de gecersiz.
         if s.pending.as_ref().is_some_and(|p| p.by_code) {
             s.pending = None;
@@ -451,7 +472,7 @@ impl Shared {
             }
         }
         let gone = s.pending.as_ref().is_some_and(|p| change(&p.id).is_none());
-        let ticket = s.ticket.as_ref().and_then(|t| change(&t.id).map(|p| Ticket { id: t.id, grant: t.grant.cap(p), until: t.until }));
+        let ticket = s.ticket.as_ref().and_then(|t| change(&t.id).map(|p| Ticket { id: t.id, grant: t.grant.cap(p), until: t.until, name: t.name.clone() }));
         if gone {
             s.pending = None;
         }
@@ -490,7 +511,9 @@ impl Shared {
 }
 
 pub async fn bind(key: SecretKey) -> Result<Endpoint> {
-    crate::fast::door(key, ALPN).await
+    let ep = crate::fast::door(key, ALPN).await?;
+    ep.set_alpns(vec![ALPN.to_vec(), crate::near::ALPN.to_vec()]);
+    Ok(ep)
 }
 
 pub fn builder(key: SecretKey) -> iroh::endpoint::Builder {
@@ -545,6 +568,7 @@ pub async fn serve(sh: Arc<Shared>, ep: Endpoint) {
             }
         });
     }
+    side.spawn(crate::near::watch(sh.clone(), ep.clone(), crate::tray::showing));
     let (slots, lobby) = (Arc::new(tokio::sync::Semaphore::new(32)), crate::safe::Lobby::default());
     while let Some(inc) = ep.accept().await {
         // Baglanti yagmuru programi sisirmesin.
@@ -553,6 +577,9 @@ pub async fn serve(sh: Arc<Shared>, ep: Endpoint) {
         tokio::spawn(async move {
             let _slot = slot;
             if let Ok(Ok(conn)) = timeout(Duration::from_secs(10), async { inc.await }).await {
+                if conn.alpn() == crate::near::ALPN {
+                    return crate::near::answer(&sh, &conn).await;
+                }
                 let seat = lobby.sit(&conn);
                 let _ = host(&sh, &conn, seat).await;
                 conn.close(0u8.into(), b"bitti");
@@ -689,7 +716,7 @@ async fn host(sh: &Arc<Shared>, door: &Connection, seat: crate::safe::Seat) -> R
     let my = clean_name(&sh.lock().my_name);
     let ended = Arc::new(AtomicBool::new(false));
     let (talk, (say, mut lines)) = (Arc::new(Mutex::new(Talk::default())), mpsc::unbounded_channel());
-    let clip = Arc::new(Clip::new());
+    let clip = Arc::new(Clip::new(&sh.pasted));
     let session = {
         // Onay beklerken yetki degismis olabilir; denetim ve kayit ayni kilit altinda.
         let mut s = sh.lock();
@@ -707,11 +734,16 @@ async fn host(sh: &Arc<Shared>, door: &Connection, seat: crate::safe::Seat) -> R
         let share_clip = Arc::new(AtomicBool::new(grant.clip));
         let (record, ask, ask_control) = (Arc::new(AtomicBool::new(grant.record)), Arc::new(Ask::default()), Arc::new(Ask::default()));
         let sound = Arc::new(AtomicBool::new(grant.sound));
-        s.host = Some(HostSession { talk: talk.clone(), say: say.clone(), name: name.clone(), id, conn: conn.clone(), control: control.clone(), share_clip: share_clip.clone(), sound: sound.clone(), record: record.clone(), ask: ask.clone(), ask_control: ask_control.clone(), ended: ended.clone(), #[cfg(test)] clip: clip.clone() });
-        Some((control, share_clip, sound, record, ask, ask_control))
+        let clip_ok = {
+            let (a, b, end, c) = (control.clone(), share_clip.clone(), ended.clone(), conn.clone());
+            move || a.load(SeqCst) && b.load(SeqCst) && !end.load(SeqCst) && c.close_reason().is_none()
+        };
+        let desk = Desk::new(sh, conn, caps, name.clone(), zid.clone(), clip.clone(), clip_ok.clone());
+        s.host = Some(HostSession { desk: desk.clone(), talk: talk.clone(), say: say.clone(), name: name.clone(), id, conn: conn.clone(), control: control.clone(), share_clip: share_clip.clone(), sound: sound.clone(), record: record.clone(), ask: ask.clone(), ask_control: ask_control.clone(), ended: ended.clone(), #[cfg(test)] clip: clip.clone() });
+        Some((control, share_clip, sound, record, ask, ask_control, desk, clip_ok))
         }
     };
-    let Some((control, share_clip, sound, record, ask, ask_control)) = session else {
+    let Some((control, share_clip, sound, record, ask, ask_control, desk, clip_ok)) = session else {
         return reject(&mut tx, conn, "Karşı taraf bağlantını kabul etmiyor.").await;
     };
     sh.repaint();
@@ -725,10 +757,6 @@ async fn host(sh: &Arc<Shared>, door: &Connection, seat: crate::safe::Seat) -> R
     let _remote = crate::guard::Remote::new();
     let _bell = crate::sys::Bell::new();
     let _guide = crate::guide::Off(&sh.guide);
-    let clip_ok = {
-        let (a, b, end, c) = (control.clone(), share_clip.clone(), ended.clone(), conn.clone());
-        move || a.load(SeqCst) && b.load(SeqCst) && !end.load(SeqCst) && c.close_reason().is_none()
-    };
     // Uzaktaki kisinin son islemi: panoya yalnizca onun kopyaladigi sey gonderilir.
     let last_input = Mutex::new(None::<Instant>);
     let said = crate::notice::Said::default();
@@ -753,6 +781,8 @@ async fn host(sh: &Arc<Shared>, door: &Connection, seat: crate::safe::Seat) -> R
             }
         });
     }
+    // Telefon arka plana gecerken soyledigi son tarih; baglanti daha sonra kopsa da uzamaz.
+    let away = Arc::new(Mutex::new(None::<Instant>));
     // Ses yalnizca izin varsa ve izleyen isterse yakalanir.
     let want_sound = Arc::new(AtomicBool::new(false));
     {
@@ -764,9 +794,23 @@ async fn host(sh: &Arc<Shared>, door: &Connection, seat: crate::safe::Seat) -> R
         #[cfg(not(test))]
         std::thread::spawn(move || audio::capture(&flow.stop, on, out));
         #[cfg(test)]
-        std::thread::spawn(move || while !flow.stop.load(SeqCst) {
-            if on() { out(vec![0; 160]); }
-            std::thread::sleep(Duration::from_millis(20));
+        std::thread::spawn(move || {
+            use opusic_c::{Application, Channels, Encoder, SampleRate};
+            let (mut enc, mut n, mut last) = (Encoder::new(Channels::Stereo, SampleRate::Hz48000, Application::Audio).unwrap(), 0u32, None::<Instant>);
+            while !flow.stop.load(SeqCst) {
+                if on() {
+                    let pcm: Vec<u16> = (0..960).flat_map(|i| { let v = (((n * 960 + i) as f32 * 0.0576).sin() * 9000.0) as i16 as u16; [v, v] }).collect();
+                    let mut b = vec![0u8; audio::MAX_PACKET];
+                    let k = enc.encode_to_slice(&pcm, &mut b[4..]).unwrap();
+                    b.truncate(4 + k);
+                    b[..4].copy_from_slice(&n.to_le_bytes());
+                    n += 1;
+                    last = Some(Instant::now());
+                    out(b);
+                }
+                tests::SILENCE.fetch_max(last.map_or(0, |t| t.elapsed().as_millis() as u32), SeqCst);
+                std::thread::sleep(Duration::from_millis(20));
+            }
         });
     }
     let video = async {
@@ -862,11 +906,17 @@ async fn host(sh: &Arc<Shared>, door: &Connection, seat: crate::safe::Seat) -> R
             }
             let recent = last_input.lock().unwrap().is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
             let (c2, ok) = (clip.clone(), clip_ok.clone());
+            let d = desk.clone();
             let m = tokio::task::spawn_blocking(move || {
                 if !c2.touched() || !ok() {
                     return None;
                 }
-                Some(recent.then(|| c2.text()).flatten().map_or(ToViewer::ClipNewer, ToViewer::Clip))
+                d.newer();
+                Some(match recent.then(|| c2.news(d.able)).flatten() {
+                    Some(News::Text(t)) => ToViewer::Clip(t),
+                    Some(News::Pic(p)) => { tokio::spawn(d.show(p)); ToViewer::ClipNewer }
+                    _ => ToViewer::ClipNewer,
+                })
             }).await?;
             if let Some(m) = m && clip_ok() {
                 timeout(STALL, send(&mut tx, &m)).await??;
@@ -905,6 +955,7 @@ async fn host(sh: &Arc<Shared>, door: &Connection, seat: crate::safe::Seat) -> R
                 ToHost::ReleaseAll => inj.release_all(), // ekran ve izin durumuna bakilmaz
                 ToHost::Refresh => flow.refresh.store(true, SeqCst),
                 ToHost::Sound(b) => want_sound.store(b, SeqCst),
+                ToHost::Away(n) => *away.lock().unwrap_or_else(|e| e.into_inner()) = until(n),
                 ToHost::Quality(q) => flow.quality.store(q.min(WATCH), SeqCst),
                 ToHost::Monitor(i) if (i as usize) < capture::monitors().len() => flow.monitor.store(i, SeqCst),
                 ToHost::AskRecord => {
@@ -958,8 +1009,8 @@ async fn host(sh: &Arc<Shared>, door: &Connection, seat: crate::safe::Seat) -> R
                     if matches!(m, ToHost::Button { .. } | ToHost::Key { .. } | ToHost::Wheel { .. }) {
                         used.store(true, SeqCst);
                     }
-                    // Kopyalama olabilecek islemler: tiklama ya da Ctrl+C / Ctrl+X / Ctrl+Insert.
-                    if matches!(m, ToHost::Button { .. }) || matches!(m, ToHost::Key { vk: 0x43 | 0x58 | 0x2D, .. } if inj.ctrl()) {
+                    // Kopyalama olabilecek islemler: tiklama, PrintScreen ya da Ctrl+C / Ctrl+X / Ctrl+Insert.
+                    if matches!(m, ToHost::Button { .. } | ToHost::Key { vk: 0x2C, .. }) || matches!(m, ToHost::Key { vk: 0x43 | 0x58 | 0x2D, .. } if inj.ctrl()) {
                         *last_input.lock().unwrap() = Some(Instant::now());
                     }
                     if let Some(mon) = capture::monitors().get(flow.monitor.load(SeqCst) as usize) {
@@ -977,6 +1028,7 @@ async fn host(sh: &Arc<Shared>, door: &Connection, seat: crate::safe::Seat) -> R
         r = status => r,
         r = reader => r,
         r = input => r,
+        r = desk.clone().run() => r,
         _ = conn.closed() => Ok(()),
     };
     let why = why_closed(conn).await;
@@ -985,7 +1037,8 @@ async fn host(sh: &Arc<Shared>, door: &Connection, seat: crate::safe::Seat) -> R
         // Bilerek kesilmediyse (LocallyClosed burada: ayni kisi yeniden baglaniyor) geri donebilir.
         if !ended.load(SeqCst) && (lost(why.as_ref()) || matches!(why, Some(ConnectionError::LocallyClosed))) {
             let grant = Grant { control: control.load(SeqCst), clip: share_clip.load(SeqCst), sound: sound.load(SeqCst), record: record.load(SeqCst) };
-            s.ticket = Some(Ticket { id, grant, until: Instant::now() + RESUME });
+            let (now, far) = (Instant::now(), away.lock().unwrap_or_else(|e| e.into_inner()).filter(|t| *t > Instant::now()));
+            s.ticket = Some(Ticket { id, grant, until: far.unwrap_or(now).max(now + RESUME), name: far.map(|_| name.clone()) });
         }
     }
     if why.is_none() {
@@ -1479,8 +1532,8 @@ async fn view_inner(sh: &Arc<Shared>, ep: &Endpoint, target: &Target, password: 
         return Ok(End::Done("Bu senin kendi numaran.".into()));
     }
     let name = match who {
-        // Yanlis yazilan ya da baskasina denk gelen numaraya sifre gitmesin. Listemdekinin kimligi zaten belli.
-        Some(name) if !password.is_empty() && !sh.lock().known.contains_key(&id.to_z32()) => {
+        // Yanlis yazilan ya da baskasina denk gelen numaraya sifre gitmesin; listemdeki baska bir arkadasa da.
+        Some(name) if !password.is_empty() => {
             if !sure(sh, id, name.clone(), room).await {
                 return Ok(End::Done("Bağlanmadın, şifren gönderilmedi.".into()));
             }
@@ -1536,7 +1589,7 @@ async fn view_inner(sh: &Arc<Shared>, ep: &Endpoint, target: &Target, password: 
     // Oda yalnizca izlenir; karsi taraf aksini soylese de kontrol ve pano kapali kalir.
     let (control, clip_on) = (control && !room, clip_on && !room);
     let (itx, mut irx) = mpsc::unbounded_channel();
-    let clip = Arc::new(Clip::new());
+    let clip = Arc::new(Clip::new(&sh.pasted));
     sh.hear.store(false, SeqCst); // onceki oturumun ses tercihi buna gecmesin
     let voice = (room && caps & CAP_VOICE != 0).then(|| {
         let c = conn.clone();
@@ -1554,6 +1607,7 @@ async fn view_inner(sh: &Arc<Shared>, ep: &Endpoint, target: &Target, password: 
     if let Some(c) = &cam {
         c.tell(); // kutulari gizleyene bastan gonderilmez
     }
+    let desk;
     {
         let mut s = sh.lock();
         s.view_msg = None;
@@ -1568,7 +1622,11 @@ async fn view_inner(sh: &Arc<Shared>, ep: &Endpoint, target: &Target, password: 
         }
         sh.reel_era.store(if room { NO_ERA } else { ANY_ERA }, SeqCst);
         sh.rec.pause(true); // izin gelene kadar kendi kaydim da durur; arayuz yeniden acar
-        s.view = Some(ViewSession { voice: voice.clone(), cam: cam.clone(), name, conn: conn.clone(), tx: itx.clone(), control, sound, record: false, asked: Asked::No, want: Asked::No, caps, clip_on, monitors, cursor: None, clip: clip.clone(), blocked: 0, load: Cost::default(), talk: Talk::default(), room: room.then(RoomView::default) });
+        desk = (!room).then(|| {
+            let (sh2, c) = (sh.clone(), conn.stable_id());
+            Desk::new(sh, &conn, caps, name.clone(), id.to_z32(), clip.clone(), move || crate::clip_wanted() && sh2.lock().view.as_ref().is_some_and(|v| v.clip_on && v.conn.stable_id() == c && v.conn.close_reason().is_none()))
+        });
+        s.view = Some(ViewSession { desk: desk.clone(), voice: voice.clone(), cam: cam.clone(), name, conn: conn.clone(), tx: itx.clone(), control, sound, record: false, asked: Asked::No, want: Asked::No, caps, clip_on, monitors, cursor: None, clip: clip.clone(), blocked: 0, load: Cost::default(), talk: Talk::default(), room: room.then(RoomView::default) });
     }
     sh.dec_ms.store(0, SeqCst);
     let _log = {
@@ -1633,7 +1691,7 @@ async fn view_inner(sh: &Arc<Shared>, ep: &Endpoint, target: &Target, password: 
     let _quiet = voice.clone().map(Closing);
     let out = async {
         while let Some(m) = irx.recv().await {
-            if room && !matches!(m, ToHost::Ack(_) | ToHost::Refresh | ToHost::Sound(_) | ToHost::Chat(_) | ToHost::Ask { .. } | ToHost::Stage { .. } | ToHost::Point { .. } | ToHost::AskRecord | ToHost::Mic(_) | ToHost::Hush(_) | ToHost::Cam { .. }) {
+            if room && !matches!(m, ToHost::Ack(_) | ToHost::Refresh | ToHost::Sound(_) | ToHost::Chat(_) | ToHost::Ask { .. } | ToHost::Stage { .. } | ToHost::Point { .. } | ToHost::AskRecord | ToHost::Mic(_) | ToHost::Hush(_) | ToHost::Cam { .. } | ToHost::Away(_)) {
                 continue;
             }
             // Izin siradayken kalktiysa pano hic gitmesin.
@@ -1852,12 +1910,21 @@ async fn view_inner(sh: &Arc<Shared>, ep: &Endpoint, target: &Target, password: 
             let on = sh.lock().view.as_ref().is_some_and(|v| v.clip_on) && crate::keys_on();
             // Pencere ondeyken bakilir; arkadayken kopyalanan ancak Ctrl+V ile gider.
             let c = clip.clone();
-            if let Some(t) = tokio::task::spawn_blocking(move || c.changed(on)).await? {
-                itx.send(ToHost::Clip(t))?;
+            let pics = desk.as_ref().is_some_and(|d| d.able);
+            match (tokio::task::spawn_blocking(move || c.changed(on, pics)).await?, &desk) {
+                (Some(News::Text(t)), d) => {
+                    if let Some(d) = d { d.newer() }
+                    itx.send(ToHost::Clip(t))?
+                }
+                (Some(News::Pic(p)), Some(d)) => _ = tokio::spawn(d.clone().show(p)),
+                _ => {}
             }
         }
         #[allow(unreachable_code)]
         Ok::<_, anyhow::Error>(())
+    };
+    let files = async {
+        match &desk { Some(d) => d.clone().run().await, None => std::future::pending().await }
     };
     let stuck = async {
         while !dec::hung(conn.stable_id()) {
@@ -1870,7 +1937,7 @@ async fn view_inner(sh: &Arc<Shared>, ep: &Endpoint, target: &Target, password: 
             conn.close(LOST.into(), b"cozucu takildi");
             return Ok(End::Lost(if room { Target::Room(id) } else { Target::Known(id) }, began.elapsed()));
         }
-        r = paste => r, r = keys => r, r = sound => r, r = video => r, r = out => r, r = status => r, r = share => r, r = cam_out => r, r = cam_in => r, _ = conn.closed() => Ok(()),
+        r = paste => r, r = keys => r, r = sound => r, r = video => r, r = out => r, r = status => r, r = share => r, r = cam_out => r, r = cam_in => r, r = files => r, _ = conn.closed() => Ok(()),
     };
     match why_closed(&conn).await {
         w if lost(w.as_ref()) => Ok(End::Lost(if room { Target::Room(id) } else { Target::Known(id) }, began.elapsed())),
@@ -1894,7 +1961,7 @@ pub fn link_info(c: &Connection) -> Option<(bool, u128)> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use iroh::endpoint::presets;
     use crate::input::INJECTED;
@@ -1903,7 +1970,7 @@ mod tests {
         format!("{:x}", rand::random::<u64>())
     }
 
-    async fn peer(name: &str, relay_only: bool) -> (Arc<Shared>, Endpoint) {
+    pub(crate) async fn peer(name: &str, relay_only: bool) -> (Arc<Shared>, Endpoint) {
         let ep = bind(SecretKey::generate()).await.unwrap();
         let sh = Arc::new(Shared::default());
         sh.relay_only.store(relay_only, SeqCst);
@@ -1916,7 +1983,10 @@ mod tests {
         (sh, ep)
     }
 
-    async fn until(what: &str, f: impl Fn() -> bool) {
+    /// Giden iki ses paketi arasindaki en uzun sure, ms.
+    pub static SILENCE: AtomicU32 = AtomicU32::new(0);
+
+    pub(crate) async fn until(what: &str, f: impl Fn() -> bool) {
         let t = Instant::now();
         while !f() {
             assert!(t.elapsed().as_secs() < 10, "{what}: 10 sn icinde olmadi");
@@ -1930,7 +2000,7 @@ mod tests {
     #[ignore]
     async fn number_asks_before_password() {
         crate::dpi_aware();
-        let (h, _he) = peer("Ev", false).await;
+        let (h, he) = peer("Ev", false).await;
         let (v, ve) = peer("Misafir", false).await;
         let until = async |what: &str, ok: &dyn Fn() -> bool| {
             let t = Instant::now();
@@ -1950,6 +2020,8 @@ mod tests {
         t.await.unwrap();
         assert!(quiet());
         { let s = v.lock(); assert!(s.view_msg.as_deref() == Some("Bağlanmadın, şifren gönderilmedi.") && s.who.is_none()); }
+        // Listemdeki biri cikarsa da sorulur: sifre baska arkadas icin yazilmis olabilir.
+        v.lock().known.insert(he.id().to_z32(), Known { name: "Ev".into(), perm: Perm::default(), pass: None });
         let t = go();
         until("ikinci soru", &|| v.lock().who.is_some()).await;
         let _ = v.lock().who.as_mut().unwrap().reply.take().unwrap().send(true);
@@ -2213,7 +2285,7 @@ mod tests {
         }
         // Geri donus hakki: yalnizca o kimlik, suresi icinde, bir kez.
         let g = Grant { control: true, clip: false, sound: false, record: false };
-        let t = |left: i64| Some(Ticket { id, grant: g, until: if left > 0 { Instant::now() + Duration::from_secs(9) } else { Instant::now() } });
+        let t = |left: i64| Some(Ticket { id, grant: g, until: if left > 0 { Instant::now() + Duration::from_secs(9) } else { Instant::now() }, name: None });
         let mut s = State { ticket: t(1), ..new() };
         assert!(s.admit(other, "", "", true).is_err());
         assert_eq!(s.admit(id, "", "", true), Ok(Admit::Enter(g)));
@@ -2269,7 +2341,7 @@ mod tests {
         let map = |p: Option<Perm>| p.map(|perm| (id.to_z32(), Known { name: "K".into(), perm, pass: None })).into_iter().collect::<HashMap<_, _>>();
         let all = Perm { mode: Mode::Auto, control: true, clip: true, sound: true, record: Rec::Ask };
         let grant = Grant { control: true, clip: true, sound: false, record: true };
-        let reset = || { sh.set_known(map(Some(all))); sh.lock().ticket = Some(Ticket { id, grant, until: Instant::now() + RESUME }); };
+        let reset = || { sh.set_known(map(Some(all))); sh.lock().ticket = Some(Ticket { id, grant, until: Instant::now() + RESUME, name: None }); };
         reset();
         sh.set_known(map(Some(all)));
         assert_eq!(sh.lock().ticket.as_ref().unwrap().grant, grant, "degisiklik yoksa ayni kalir");
@@ -2523,13 +2595,71 @@ mod tests {
         let (exe, num) = (std::env::var("CEMO_IZLE").unwrap(), h.lock().code.clone());
         let wrong = { let (e, n) = (exe.clone(), num.clone()); tokio::task::spawn_blocking(move || std::process::Command::new(e).args([&n, "111111", "1"]).output().unwrap()).await.unwrap() };
         assert!(String::from_utf8_lossy(&wrong.stdout).contains("Şifre yanlış"), "{}", String::from_utf8_lossy(&wrong.stdout));
+        // Ada "hayir" denirse sifre hic gitmez.
+        let no = { let (e, n) = (exe.clone(), num.clone()); tokio::task::spawn_blocking(move || std::process::Command::new(e).args([&n, "654321", "1", "hayir"]).output().unwrap()).await.unwrap() };
+        let no = String::from_utf8_lossy(&no.stdout).into_owned();
+        assert!(no.contains("SORU") && no.contains("Ev") && no.contains("şifren gönderilmedi"), "{no}");
+        assert!(h.lock().host.is_none());
         let run = tokio::task::spawn_blocking(move || std::process::Command::new(exe).args([&num, "654321", "12"]).output().unwrap());
         until("telefon iceride", || h.lock().host.is_some()).await;
+        h.lock().host.as_ref().unwrap().sound.store(true, SeqCst);
         until("telefonun yazisi geldi", || h.lock().host.as_ref().is_some_and(|x| x.talk.lock().unwrap().lines.iter().any(|l| l.1 == "selam"))).await;
+        // PC yanit alamayinca "koptu" diye kapatir: telefon bitti sanmaz, sormadan doner.
+        let old = h.lock().host.as_ref().unwrap().conn.clone();
+        old.close(LOST.into(), b"deneme");
+        until("telefon geri dondu", || h.lock().host.as_ref().is_some_and(|x| x.conn.stable_id() != old.stable_id())).await;
+        assert!(h.lock().pending.is_none());
+        h.lock().host.as_ref().unwrap().sound.store(true, SeqCst);
         let o = run.await.unwrap();
         println!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
         assert!(o.status.success());
+        assert!(!String::from_utf8_lossy(&o.stdout).contains("ses parcasi 0\n") && String::from_utf8_lossy(&o.stdout).contains("ses parcasi"), "telefona ses gelmedi");
+        println!("en uzun sessizlik {} ms", SILENCE.load(SeqCst));
+        assert!(SILENCE.load(SeqCst) > 8000, "arka planda ses gonderildi");
         until("ayrildi", || h.lock().host.is_none()).await;
+    }
+
+    /// Telefon uygulamayi dondurur, baglanti kopar: PC bekler ve sormadan geri alir. Bekleme birakilirsa almaz.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn phone_sleeps_and_returns() {
+        use std::{io::{BufRead, Write}, os::windows::io::AsRawHandle, process::{Command, Stdio}};
+        #[link(name = "ntdll")]
+        unsafe extern "system" {
+            fn NtSuspendProcess(h: *mut core::ffi::c_void) -> i32;
+            fn NtResumeProcess(h: *mut core::ffi::c_void) -> i32;
+        }
+        crate::dpi_aware();
+        let (h, _he) = peer("Ev", false).await;
+        *h.auto.lock().unwrap() = Some(Decision::ViewOnly);
+        until("numara hazir", || h.lock().code_ready).await;
+        let num = h.lock().code.clone();
+        let mut c = Command::new(std::env::var("CEMO_IZLE").unwrap()).args([&num, "", "1"]).env("CEMO_UYKU", "1").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let (mut to, out) = (c.stdin.take().unwrap(), c.stdout.take().unwrap());
+        let said = Arc::new(Mutex::new(String::new()));
+        let s2 = said.clone();
+        std::thread::spawn(move || for l in std::io::BufReader::new(out).lines().map_while(|l| l.ok()) { println!("  telefon: {l}"); *s2.lock().unwrap() += &l; });
+        until("uyudu", || said.lock().unwrap().contains("UYUDU")).await;
+        *h.auto.lock().unwrap() = None;
+        unsafe { NtSuspendProcess(c.as_raw_handle()) };
+        tokio::time::sleep(Duration::from_secs(7)).await;
+        until("PC koptugunu gordu", || h.lock().host.is_none() && h.lock().ticket.is_some()).await;
+        {
+            let s = h.lock();
+            let t = s.ticket.as_ref().unwrap();
+            let left = t.until - Instant::now();
+            println!("bekleme {left:?}, {:?}", t.name);
+            assert!(t.name.as_deref().is_some_and(|n| n.starts_with("Deneme")) && left > Duration::from_secs(280));
+        }
+        tokio::time::sleep(Duration::from_secs(31)).await; // eski bekleme suresi 30 sn'ydi
+        unsafe { NtResumeProcess(c.as_raw_handle()) };
+        to.write_all(b"\n").unwrap();
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        until("dondu", || said.lock().unwrap().contains("DONDU")).await;
+        assert!(h.lock().ticket.is_none() && h.lock().pending.is_none());
+        until("bitti", || h.lock().host.is_none()).await;
+        assert!(h.lock().ticket.is_none(), "bilerek biten baglanti beklenmez");
+        let _ = c.wait();
     }
 
     /// Ortak aktarma sunucusunun ham hizi.

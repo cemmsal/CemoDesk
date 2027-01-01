@@ -27,7 +27,10 @@ Bir kez bağlandığın kişi arkadaş listene eklenir, sonra numara gerekmez.
 
 | | |
 |---|---|
-| **Uzak kontrol** | Fare, klavye, ortak pano, ses, birden fazla ekran |
+| **Uzak kontrol** | Fare, klavye, ortak pano (yazı ve resim), ses, birden fazla ekran |
+| **Dosya gönderme** | Sürükle bırak. Her dosya ayrı sorulur, program dosyaları alınmaz, inen dosya kendiliğinden açılmaz |
+| **Çevrimiçi noktası** | İkiniz de açtıysanız arkadaşının bilgisayarı açık mı görürsün. Kapalı gelir |
+| **Windows ile başlama** | İstersen bilgisayar açılınca saatin yanında bekler |
 | **Sadece izle** | Yayın gibi, 1080p ve 60 kareye kadar |
 | **Oda** | En fazla 10 kişi ekranını izler. Süresini ve girenleri sen belirlersin, oda kapanınca silinir |
 | **Kamera** | Odada kamera seçimi, açmadan önce yalnızca senin gördüğün önizleme, oda sahibinin kapatabilmesi. Kaydedilmez |
@@ -48,12 +51,19 @@ Bir kez bağlandığın kişi arkadaş listene eklenir, sonra numara gerekmez.
 |---|---|
 | ![Oda](docs/oda.png) | ![Açık tema](docs/ana-acik.png) |
 
+## Telefon (deneme)
+
+Android ve iPhone uygulaması **deneme aşamasında** ve henüz buradan indirilemiyor. Bilgisayarın ya da odanın ekranını telefondan izlersin, sesini duyarsın ve yazışırsın. Başka uygulamaya geçersen bağlantın 5 dakikaya kadar bekler, sonra kapanır. Telefondan fare ve klavye kullanılmaz, sesli konuşma ve kamera yoktur.
+
+Kaynak kodu: [mobil](mobil)
+
 ## Güvenlik
 
 - Bağlantı uçtan uca şifrelidir ([iroh](https://github.com/n0-computer/iroh), QUIC). Bilgisayarlar doğrudan buluşamazsa veri ortak aktarma sunucusundan şifreli geçer.
 - Sen izin vermeden kimse ekranını göremez. Otomatik kabul ve şifreyle giriş kapalı gelir. İstersen her arkadaşına, yalnızca onun bilgisayarında çalışan ayrı bir şifre verirsin.
 - Numaranı bilen kişi, sen kabul etmeden önce yalnızca takma adını ve bilgisayar adını görebilir. Böylece şifresini yanlış kişiye göndermez.
 - Kabul etmediğin kişi IP adresini göremez. Kabul ettiğin kişi teknik olarak öğrenebilir.
+- Gelen dosyalar yalnızca İndirilenler > CemoDesk klasörüne iner, "internetten geldi" diye işaretlenir ve Windows'a denetletilir. Bu yine de zararlı dosya olmadığının garantisi değildir.
 - Güncellemeler ayrı bir anahtarla imzalanır. İmzası tutmayan dosya kurulmaz. Program açılınca ve 6 saatte bir GitHub'a bakar.
 - Kimin ne zaman hangi izinle bağlandığı yalnızca senin bilgisayarında, en fazla 1000 satırlık bir geçmişte durur.
 - Biri bağlıyken **Ctrl + Alt + K** bağlantıyı hemen keser.
@@ -66,9 +76,9 @@ Program ücretli bir imza sertifikasıyla imzalanmadığı için Windows ilk aç
 
 ## Bilinen sınırlar
 
-- Yalnızca Windows. Windows 10'da geliştirildi ve denendi.
-- 0.11 ve daha eski sürümlerle bağlanamaz. Sesli konuşma, kontrol isteme ve odada kayıt için iki tarafta da 0.14, kamera için 0.15 gerekir.
-- Görüntülü görüşme henüz yok.
+- Ekranını yalnızca Windows bilgisayar paylaşabilir. Windows 10'da geliştirildi ve denendi.
+- 0.11 ve daha eski sürümlerle bağlanamaz. Sesli konuşma, kontrol isteme ve odada kayıt için iki tarafta da 0.14, kamera için 0.15, telefonun 5 dakika beklenmesi için ekranını gösterende 0.15.1 gerekir.
+- Kamera ve sesli konuşma yalnızca odada var, bire bir bağlantıda yok.
 - Yönetici olarak açılmış programları kontrol etmek için CemoDesk'in de yönetici olarak açılması gerekir.
 - Bazı oyunlar uzaktan gelen fare ve klavyeyi kabul etmez.
 

@@ -1,3 +1,8 @@
+- Dosya gönderme: biriyle bağlıyken ataş simgesine bas ya da dosyayı pencereye sürükle. Her dosya ayrı sorulur, program dosyaları alınmaz, inen dosya kendiliğinden açılmaz.
+- Resim kopyala yapıştır: ekran görüntüsünü bir bilgisayarda kopyala, diğerinde yapıştır.
+- Çevrimiçi noktası: ikiniz de açarsanız arkadaşının CemoDesk'i açık mı görürsün. Ayarlar'da kapalı gelir.
+- Windows açılınca başlama: Ayarlar'dan açarsan CemoDesk saatin yanında hazır bekler.
+- Aynı anda iki bağlantın varken birinden gelen pano içeriği artık diğerine geçmez.
 - Odada kamera: kameranı seç, önce kendine bak, sonra aç. Arkadaşlarının görüntüsünü küçük, büyük ya da gizli yapabilirsin.
 - Odada sesli konuşma: mikrofonunu seç, istersen yalnızca tuşa basınca konuş. Arkadan ses gelen kişinin mikrofonunu kapatabilirsin.
 - Oda açarken süresini sen seçersin, bitmeden uzatıp uzatmayacağını sorar. Odada son 1 dakikayı kaydetmek izne bağlı.
@@ -6,3 +11,4 @@
 - Biri sana bağlıyken CemoDesk'te yazı yazılamıyordu, düzeldi. Yeni, daha yumuşak sesler ve favoriler.
 - Güvenlik: sahte adres ve sahte Windows dosyası (DLL) saldırılarına karşı koruma eklendi. Bozuk görüntü artık ekranı dondurmuyor, kapıda susup bekleyen biri arkadaşlarının bağlanmasını engelleyemiyor. Herkesin güncellemesi önerilir.
 - Numaran açılırken başkasında var mı diye bakılır. Numarayla şifre yazınca önce kimin bilgisayarı olduğu sorulur, onaylamadan şifre gitmez.
+- Telefondan izleyen biri başka uygulamaya geçerse bağlantısı 5 dakikaya kadar bekler, sormadan dönebilir. Beklemek istemezsen ana ekrandan vazgeçebilirsin.

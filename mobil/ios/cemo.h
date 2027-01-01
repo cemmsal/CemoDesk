@@ -11,6 +11,7 @@ bool cemo_baglan(const char *hedef, const char *sifre, uint32_t nesil);
 char *cemo_durum(uint64_t surum, int32_t ms);
 char *cemo_olcum(void);
 int64_t cemo_kare(uint8_t *p, size_t n, int32_t ms);
+bool cemo_ses(int16_t *p, int32_t kare);
 bool cemo_cozuldu(uint32_t seq);
 int64_t cemo_imlec(void);
 void cemo_yaz(const char *s);

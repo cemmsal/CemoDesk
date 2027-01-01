@@ -76,6 +76,7 @@ fun Uygulama(ana: Ana?) {
         val a = Uyg.d.asama
         val izliyor = a == "izliyor" || a == "kopuk"
         LaunchedEffect(izliyor, r.acik) {
+            if (izliyor) ana?.bildirimIzni()
             if (!izliyor) { ana?.ekran(false, false); ana?.yon(null) }
             ana?.simgeler(r.acik && !izliyor)
         }
@@ -83,6 +84,7 @@ fun Uygulama(ana: Ana?) {
             when {
                 izliyor -> Izle(ana)
                 Uyg.takma.isBlank() -> AdSor()
+                a == "soru" -> KisiSor()
                 a == "ariyor" || a == "onay" -> Bekle(a == "onay")
                 Uyg.kapandi -> Sonuc(Simge.saat, "Bağlantı kapandı", (if (Uyg.sure == 0) "Uygulamadan çıktın." else "CemoDesk ${Uyg.sure} dakika arka planda kaldı.") + " Pilin ve internetin boşa gitmesin diye bağlantıyı bitirdim.", "Yeniden bağlan")
                 a == "bitti" -> Sonuc(Simge.uyari, "Bağlantı yok", Uyg.d.neden, "Yeniden dene")
@@ -253,6 +255,10 @@ private fun izin(a: Arkadas) = if (a.sifre.isNotEmpty()) "Şifren kayıtlı" els
 @Composable
 fun Cizgi() = Box(Modifier.fillMaxWidth().height(1.dp).background(LocalRenk.current.cizgi))
 
+private val NUMARA = Regex("""(?<!\d)(?<!\d[ ./-])(?:\d[ -]?)?\d{3}[ -]?\d{3}[ -]?\d{3}(?![ ./-]?\d)""")
+/** Yazinin icindeki numara. Daha uzun bir numaranin parcasi sayilmaz. */
+internal fun numaraBul(s: String) = NUMARA.find(s)?.value?.filter { it in '0'..'9' }
+
 @Composable
 private fun Numara() {
     val r = LocalRenk.current
@@ -261,19 +267,20 @@ private fun Numara() {
     var sifreli by rememberSaveable { mutableStateOf(false) }
     var sifre by remember { mutableStateOf("") }
     var uyari by remember { mutableStateOf(false) }
-    val koy = { s: String -> n = s.filter(Char::isDigit).take(9); uyari = false }
+    val koy = { s: String -> n = s.filter { it in '0'..'9' }.take(14); uyari = false }
     Baslik("Numarayla bağlan")
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Yazi("Arkadaşının ya da odanın numarası", boy = 15.sp, renk = r.soluk)
         Alan(n, koy, "123456789", Modifier.fillMaxWidth(), 30.sp, 68.dp, true, KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done))
         Dugme("Kopyaladığım numarayı yapıştır", Modifier.fillMaxWidth(), r.yumusak, r.yazi, boy = 48.dp) {
             val p = ctx.getSystemService(android.content.ClipboardManager::class.java)?.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString().orEmpty()
-            val m = Regex("""(?<!\d)\d{3}[ -]?\d{3}[ -]?\d{3}(?!\d)""").find(p)
-            if (m != null) koy(m.value) else uyari = true
+            val m = numaraBul(p)
+            if (m != null) koy(m) else { n = ""; uyari = true }
         }
-        if (uyari) Yazi("Kopyaladığın yazıda 9 haneli numara yok.", Modifier.fillMaxWidth(), 14.sp, r.uyari, orta = true)
+        if (n.length > 10) Yazi("Numara en fazla 10 hane olur.", Modifier.fillMaxWidth(), 14.sp, r.uyari, orta = true)
+        if (uyari) Yazi("Kopyaladığın yazıda numara bulamadım.", Modifier.fillMaxWidth(), 14.sp, r.uyari, orta = true)
         if (sifreli) Alan(sifre, { sifre = it.take(64) }, "Sana verdiği şifre", Modifier.fillMaxWidth(), orta = true, tus = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
-        Dugme("Bağlan", Modifier.fillMaxWidth(), acik = n.length == 9) { Uyg.izle(n, if (sifreli) sifre.trim() else "", ""); n = ""; sifre = "" }
+        Dugme("Bağlan", Modifier.fillMaxWidth(), acik = n.length in 9..10) { Uyg.izle(n, if (sifreli) sifre.trim() else "", ""); n = ""; sifre = "" }
         Dugme(if (sifreli) "Şifresiz bağlan" else "Şifre de verdiyse ekle", Modifier.fillMaxWidth(), Color.Transparent, r.simge, boy = 46.dp) { sifreli = !sifreli; sifre = "" }
     }
     Kart(ic = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 6.dp)) {
@@ -342,9 +349,29 @@ private fun Bekle(onay: Boolean) {
             }
         }
         Baslik(if (onay) "Onay bekleniyor" else "Bağlanıyor", orta = true)
-        val kim = Uyg.kime.ifEmpty { "Arkadaşın" }
+        val kim = Uyg.kime.ifEmpty { Uyg.d.ad.ifEmpty { "Arkadaşın" } }
         Yazi(if (onay) "$kim kabul ettiği an ekranı burada görünür." else "Bu birkaç saniye sürer.", renk = r.soluk, orta = true)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { Ikon(Simge.kilit, 18.dp, r.soluk); Yazi("Bağlantı uçtan uca şifreli", boy = 14.sp, renk = r.soluk) }
+    }
+}
+
+/** Numara yanlis yazildiysa sifre yabanciya gitmesin: once karsidakinin adi gosterilir. */
+@Composable
+private fun KisiSor() {
+    val r = LocalRenk.current
+    val ad = Uyg.d.ad
+    val kisa = ad.substringBefore(" (")
+    val tanidik = Uyg.arkadaslar.find { it.id == Uyg.d.kimlik }
+    val benzer = tanidik == null && ad.isNotEmpty() && Uyg.arkadaslar.any { sade(it.ad) == sade(kisa) }
+    BackHandler { Uyg.bitir() }
+    Orta({
+        Dugme("Evet, bağlan", Modifier.fillMaxWidth()) { Uyg.cevapla(true) }
+        Dugme("Vazgeç", Modifier.fillMaxWidth(), r.yumusak, r.yazi) { Uyg.cevapla(false) }
+    }) {
+        if (ad.isEmpty()) Ikon(Simge.uyari, 64.dp, r.uyari) else Harf(kisa, 96.dp)
+        Baslik(if (ad.isEmpty()) "Karşıdakinin adı alınamadı" else ad, orta = true)
+        Yazi(if (ad.isEmpty()) "CemoDesk sürümü eski olabilir. Numaradan eminsen devam et, şifren o zaman gönderilir." else if (tanidik != null) "Arkadaş listendeki ${tanidik.ad}. Yazdığın şifre onun için kayıtlı olandan farklı. Doğru kişiyse gönderilir." else "Bu numara bu kişiye ait. Doğruysa şifren gönderilir.", renk = r.soluk, orta = true)
+        if (benzer) Yazi("Dikkat: Listendeki $kisa değil, aynı adı kullanan başka biri.", renk = r.uyari, kalin = FontWeight.SemiBold, orta = true)
     }
 }
 

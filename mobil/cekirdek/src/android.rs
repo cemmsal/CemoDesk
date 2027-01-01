@@ -52,6 +52,13 @@ pub extern "system" fn Java_com_cemodesk_mobil_Cekirdek_kare(env: JNIEnv, _o: JO
     unsafe { kopru::kare(p, n, ms) }
 }
 
+/// Tampon yerel bayt sirasinda ve 16 bit hizali olmali.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_cemodesk_mobil_Cekirdek_ses(env: JNIEnv, _o: JObject, tampon: JByteBuffer) -> jboolean {
+    let (Ok(p), Ok(n)) = (env.get_direct_buffer_address(&tampon), env.get_direct_buffer_capacity(&tampon)) else { return 0 };
+    (p.align_offset(2) == 0 && unsafe { kopru::ses(p as *mut i16, n / 4) }) as jboolean
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_cemodesk_mobil_Cekirdek_cozuldu(_e: JNIEnv, _o: JObject, seq: jlong) -> jboolean {
     IZ.get().is_some_and(|i| i.cozuldu(seq as u32)) as jboolean

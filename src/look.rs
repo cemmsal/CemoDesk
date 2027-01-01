@@ -152,6 +152,8 @@ pub mod ikon {
     pub const FOLDER_OPEN: &str = "\u{e2c8}";
     pub const DRAW: &str = "\u{e746}";
     pub const SYSTEM_UPDATE_ALT: &str = "\u{e8d7}";
+    pub const ATTACH_FILE: &str = "\u{e226}";
+    pub const WARNING: &str = "\u{f083}";
     pub const MOUSE: &str = "\u{e323}";
     pub const MENU_BOOK: &str = "\u{ea19}";
     pub const CONTENT_PASTE: &str = "\u{e14f}";
@@ -397,6 +399,13 @@ pub fn field(ui: &mut Ui, s: &mut String, hint: &str, width: f32) -> Response {
 }
 
 /// Ismin bas harfiyle renkli daire; renk koda baglidir, isim taklit edilse de degisir.
+/// Avatarin sag altindaki yesil nokta.
+pub fn online(ui: &mut Ui, r: Rect) {
+    let c = r.right_bottom() - vec2(5.0, 5.0);
+    ui.painter().circle(c, 5.5, OK(), Stroke::new(2.0, CARD()));
+    ui.interact(r, ui.scope_id().with("cevrimici"), Sense::hover()).on_hover_text("Çevrimiçi");
+}
+
 pub fn avatar(ui: &mut Ui, name: &str, id: &str, size: f32) {
     let (r, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
     let h = id.bytes().fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));

@@ -28,6 +28,7 @@ final class Temsilci: NSObject, UIApplicationDelegate {
 
 struct Kok: View {
     @EnvironmentObject private var u: Uyg
+    @Environment(\.scenePhase) private var faz
     @Environment(\.colorScheme) private var tema
     var body: some View {
         let r = tema == .dark ? Renk.koyu : Renk.acik
@@ -35,11 +36,14 @@ struct Kok: View {
             r.zemin.ignoresSafeArea()
             if u.izliyor { Izle() }
             else if u.takma.isEmpty { AdSor() }
+            else if u.d.asama == "soru" { KisiSor() }
             else if u.d.asama == "ariyor" || u.d.asama == "onay" { Bekle(onay: u.d.asama == "onay") }
             else if u.kapandi { Sonuc(simge: "clock", baslik: "Bağlantı kapandı", neden: (u.sure == 0 ? "Uygulamadan çıktın." : "CemoDesk \(u.sure) dakika arka planda kaldı.") + " Pilin ve internetin boşa gitmesin diye bağlantıyı bitirdim.", dugme: "Yeniden bağlan") }
             else if u.d.asama == "bitti" { Sonuc(simge: "exclamationmark.circle", baslik: "Bağlantı yok", neden: u.d.neden, dugme: "Yeniden dene") }
             else { Sekmeler() }
         }
+        // iPhone uygulama degistirme ekrani icin resim ceker: arkadasinin ekrani ve mesajlar orada kalmasin.
+        .overlay { if u.izliyor, !u.deneme, faz != .active { Color(hex: 0x080B12).ignoresSafeArea() } }
         .environment(\.renk, r).foregroundStyle(r.yazi)
         .onChange(of: u.izliyor) { i in
             UIApplication.shared.isIdleTimerDisabled = i
@@ -240,14 +244,15 @@ private struct Numara: View {
         VStack(spacing: 12) {
             Text("Arkadaşının ya da odanın numarası").font(.subheadline).foregroundStyle(r.soluk).frame(maxWidth: .infinity, alignment: .leading)
             TextField("123456789", text: $n).keyboardType(.numberPad).focused($odak).font(.system(size: 30, weight: .semibold)).multilineTextAlignment(.center).frame(minHeight: 48).modifier(Alan(yuvarlak: false)).accessibilityLabel("Numara")
-                .onChange(of: n) { y in let t = String(y.filter { $0.isASCII && $0.isNumber }.prefix(9)); if t != y { n = t }; uyari = false }
+                .onChange(of: n) { y in let t = String(y.filter { $0.isASCII && $0.isNumber }.prefix(14)); if t != y { n = t }; if !t.isEmpty { uyari = false } }
             Dugme(ad: "Kopyaladığım numarayı yapıştır", tur: .yumusak, boy: 48) {
                 let p = UIPasteboard.general.string ?? ""
-                if let m = p.range(of: #"(?<!\d)\d{3}[ -]?\d{3}[ -]?\d{3}(?!\d)"#, options: .regularExpression) { n = String(p[m].filter(\.isNumber)) } else { uyari = true }
+                if let m = p.range(of: #"(?<!\d)(?<!\d[ ./-])(?:\d[ -]?)?\d{3}[ -]?\d{3}[ -]?\d{3}(?![ ./-]?\d)"#, options: .regularExpression) { n = String(p[m].filter(\.isNumber)) } else { n = ""; uyari = true }
             }
-            if uyari { Text("Kopyaladığın yazıda 9 haneli numara yok.").font(.subheadline).foregroundStyle(r.uyari) }
+            if n.count > 10 { Text("Numara en fazla 10 hane olur.").font(.subheadline).foregroundStyle(r.uyari) }
+            if uyari { Text("Kopyaladığın yazıda numara bulamadım.").font(.subheadline).foregroundStyle(r.uyari) }
             if sifreli { TextField("Sana verdiği şifre", text: $sifre).textInputAutocapitalization(.never).autocorrectionDisabled().multilineTextAlignment(.center).frame(minHeight: 32).modifier(Alan(yuvarlak: false)) }
-            Dugme(ad: "Bağlan", acik: n.count == 9) { odak = false; u.izle(n, sifreli ? sifre.trimmingCharacters(in: .whitespaces) : "", "") }
+            Dugme(ad: "Bağlan", acik: (9...10).contains(n.count)) { odak = false; u.izle(n, sifreli ? sifre.trimmingCharacters(in: .whitespaces) : "", "") }
             Dugme(ad: sifreli ? "Şifresiz bağlan" : "Şifre de verdiyse ekle", tur: .bos, boy: 46) { sifreli.toggle(); sifre = "" }
         }
         Kart(ic: .init(top: 6, leading: 16, bottom: 6, trailing: 16)) {
@@ -303,9 +308,30 @@ private struct Bekle: View {
                 if u.kime.isEmpty { Image(systemName: "person").font(.system(size: 56)).foregroundStyle(r.simge) } else { Harf(ad: u.kime, boy: 96) }
             }
             Text(onay ? "Onay bekleniyor" : "Bağlanıyor").font(.title.bold())
-            Text(onay ? "\(u.kime.isEmpty ? "Arkadaşın" : u.kime) kabul ettiği an ekranı burada görünür." : "Bu birkaç saniye sürer.").foregroundStyle(r.soluk)
+            Text(onay ? "\(!u.kime.isEmpty ? u.kime : u.d.ad.isEmpty ? "Arkadaşın" : u.d.ad) kabul ettiği an ekranı burada görünür." : "Bu birkaç saniye sürer.").foregroundStyle(r.soluk)
             Label("Bağlantı uçtan uca şifreli", systemImage: "lock").font(.subheadline).foregroundStyle(r.soluk)
         } alt: { Dugme(ad: "Vazgeç", tur: .cerceve) { u.bitir() } }
+    }
+}
+
+/// Numara yanlis yazildiysa sifre yabanciya gitmesin: once karsidakinin adi gosterilir.
+private struct KisiSor: View {
+    @EnvironmentObject private var u: Uyg
+    @Environment(\.renk) private var r
+    var body: some View {
+        let ad = u.d.ad, kisa = ad.components(separatedBy: " (")[0]
+        let tanidik = u.arkadaslar.first { $0.id == u.d.kimlik }
+        Orta {
+            if ad.isEmpty { Image(systemName: "exclamationmark.circle").font(.system(size: 64)).foregroundStyle(r.uyari) } else { Harf(ad: kisa, boy: 96) }
+            Text(ad.isEmpty ? "Karşıdakinin adı alınamadı" : ad).font(.title.bold())
+            Text(ad.isEmpty ? "CemoDesk sürümü eski olabilir. Numaradan eminsen devam et, şifren o zaman gönderilir." : tanidik.map { "Arkadaş listendeki \($0.ad). Yazdığın şifre onun için kayıtlı olandan farklı. Doğru kişiyse gönderilir." } ?? "Bu numara bu kişiye ait. Doğruysa şifren gönderilir.").foregroundStyle(r.soluk)
+            if tanidik == nil, !ad.isEmpty, u.arkadaslar.contains(where: { sade($0.ad) == sade(kisa) }) {
+                Text("Dikkat: Listendeki \(kisa) değil, aynı adı kullanan başka biri.").fontWeight(.semibold).foregroundStyle(r.uyari)
+            }
+        } alt: {
+            Dugme(ad: "Evet, bağlan") { u.cevapla(true) }
+            Dugme(ad: "Vazgeç", tur: .yumusak) { u.cevapla(false) }
+        }
     }
 }
 

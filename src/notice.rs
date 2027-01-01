@@ -63,6 +63,11 @@ const OPEN_FOR: Duration = Duration::from_secs(5);
 impl Notice {
     /// Sesli uyarir ve seridi acar. `cut`: kes dugmesine basilinca.
     pub fn show(name: &str, control: Arc<AtomicBool>, said: Said, cut: impl Fn() + Send + 'static) -> Self {
+        // Onizlemede kullanicinin ekraninda serit belirmesin, ses calmasin.
+        #[cfg(feature = "onizleme")]
+        if std::env::var("CEMOTEX_SESSIZ").is_ok() {
+            return Self(0, true);
+        }
         unsafe {
             let _ = MessageBeep(MB_ICONEXCLAMATION);
         }

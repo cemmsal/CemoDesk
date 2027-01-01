@@ -93,6 +93,8 @@ pub struct Member {
     /// Tam kare gelene kadar baska kare gonderilmez.
     need: AtomicBool,
     hears: AtomicBool,
+    /// Telefonu arka planda: koparsa bu ana kadar beklenir.
+    away: Mutex<Option<Instant>>,
     since: Instant,
     /// Oda sahibi bu kisiye kendi ekranini kaydetme izni verdi.
     pub rec: AtomicBool,
@@ -239,7 +241,8 @@ pub struct Room {
     members: Mutex<Vec<Arc<Member>>>,
     banned: Mutex<HashSet<EndpointId>>,
     /// Baglantisi kopan uyeler: su ana kadar onaysiz donebilir.
-    grace: Mutex<HashMap<EndpointId, Instant>>,
+    /// Sormadan donebilecekler: ne zamana kadar, telefonu arka plandaysa adi.
+    grace: Mutex<HashMap<EndpointId, (Instant, Option<String>)>>,
     /// Bu odada kime hangi isim verildi. Cikan kisinin adi baskasina gecmez.
     names: Mutex<HashMap<EndpointId, String>>,
     denied: Mutex<HashMap<EndpointId, u8>>,
@@ -860,9 +863,21 @@ impl Room {
         }
     }
 
+    /// Telefonunda baska uygulamaya gecip kopanlar ve kalan sureleri.
+    pub fn away(&self) -> Vec<(EndpointId, String, Duration)> {
+        let here: Vec<_> = self.members().iter().map(|m| m.id).collect();
+        let mut v: Vec<_> = guard(&self.grace).iter().filter(|g| !here.contains(g.0)).filter_map(|(id, (t, n))| Some((*id, n.clone()?, t.checked_duration_since(Instant::now())?))).collect();
+        v.sort_by(|a, b| a.1.cmp(&b.1));
+        v
+    }
+    /// Beklenmesin: donmek isterse yeniden numarayla girer ve sorulur.
+    pub fn stop_waiting(&self, id: EndpointId) {
+        guard(&self.grace).remove(&id);
+    }
+
     /// Kapidaki kontrol. true: kopan uye geri donuyor, onay gerekmez.
     fn check(&self, all: &[Arc<Member>], id: EndpointId, code: &str, resume: bool, approved: bool) -> std::result::Result<bool, &'static str> {
-        let back = resume && (all.iter().any(|m| m.id == id) || guard(&self.grace).get(&id).is_some_and(|t| *t > Instant::now()));
+        let back = resume && (all.iter().any(|m| m.id == id) || guard(&self.grace).get(&id).is_some_and(|t| t.0 > Instant::now()));
         if self.stop.load(SeqCst) {
             Err("Oda kapandı.")
         } else if guard(&self.banned).contains(&id) {
@@ -971,7 +986,8 @@ impl Room {
         }
         let kicked = guard(&self.banned).contains(&m.id);
         if cut && !kicked {
-            guard(&self.grace).insert(m.id, Instant::now() + GRACE);
+            let (now, far) = (Instant::now(), guard(&m.away).filter(|t| *t > Instant::now()));
+            guard(&self.grace).insert(m.id, (far.unwrap_or(now).max(now + GRACE), far.map(|_| m.name.clone())));
         }
         let what = if kicked { "çıkarıldı" } else if cut { "bağlantısı koptu" } else { "çıktı" };
         if !self.stop.load(SeqCst) {
@@ -1254,7 +1270,7 @@ async fn member(sh: &Arc<Shared>, room: &Arc<Room>, come: Come, slot: tokio::syn
     let me = Member {
         rec: (!never && guard(&room.recs).get(&id).copied().unwrap_or(perm.is_some_and(|p| p.record == Rec::Allow))).into(), no_rec: never.into(), caps, tag, mic: false.into(), cam: false.into(), cam_turn: 0.into(), cam_gen: 0.into(), sees: false.into(), cams, cam_ok: Default::default(), since: Instant::now(),
         name, id, conn: conn.clone(), low: false.into(), fit: Mutex::new(Fit::new()), rate: Mutex::new(Rate::new(Instant::now())),
-        flow: Flow::default(), seq: 0.into(), queued: 0.into(), need: true.into(), hears: false.into(), tx: ftx, back: Back { tx: order, conn: conn.clone() },
+        flow: Flow::default(), seq: 0.into(), queued: 0.into(), need: true.into(), hears: false.into(), away: None.into(), tx: ftx, back: Back { tx: order, conn: conn.clone() },
     };
     let me = if barred { Err("Karşı taraf bağlantını kabul etmiyor.") } else { room.join(me, &my, &code, resume, !back) };
     drop(gate);
@@ -1431,6 +1447,7 @@ async fn member(sh: &Arc<Shared>, room: &Arc<Room>, come: Come, slot: tokio::syn
                     }
                     sh.repaint();
                 }
+                ToHost::Away(n) => *guard(&me.away) = crate::net::until(n),
                 ToHost::Cam { .. } if caps & CAP_CAM == 0 => {}
                 ToHost::Cam { on, see, nth } => {
                     if me.sees.swap(see, SeqCst) != see {
@@ -1610,7 +1627,7 @@ fn tune(all: &[&Arc<Member>], bps: u32, fixed: bool, mut first: Option<&mut bool
 
 fn drop_stalled(room: &Room, all: &[Arc<Member>]) {
     for m in all.iter().filter(|m| m.flow.oldest().is_some_and(|t| t > STALL)) {
-        guard(&room.grace).insert(m.id, Instant::now() + GRACE);
+        guard(&room.grace).insert(m.id, (Instant::now() + GRACE, None));
         m.conn.close(LOST.into(), b"yanit yok");
     }
 }
@@ -1654,7 +1671,7 @@ impl Present {
             let (tx, rx) = mpsc::channel(HARD as usize);
             let m = Member {
                 name: String::new(), id: conn.remote_id(), conn: conn.clone(), low: low.into(), fit: Mutex::new(Fit::new()), rate: Mutex::new(Rate::new(Instant::now())),
-                flow: Flow::default(), seq: 0.into(), queued: 0.into(), need: true.into(), hears: false.into(), rec: false.into(), no_rec: true.into(), caps: 0, tag: 0, mic: false.into(), cam: false.into(), cam_turn: 0.into(), cam_gen: 0.into(), sees: false.into(), cams: mpsc::channel(1).0, cam_ok: Default::default(), since: Instant::now(), tx, back: Back { tx: mpsc::channel(1).0, conn: conn.clone() },
+                flow: Flow::default(), seq: 0.into(), queued: 0.into(), need: true.into(), hears: false.into(), away: None.into(), rec: false.into(), no_rec: true.into(), caps: 0, tag: 0, mic: false.into(), cam: false.into(), cam_turn: 0.into(), cam_gen: 0.into(), sees: false.into(), cams: mpsc::channel(1).0, cam_ok: Default::default(), since: Instant::now(), tx, back: Back { tx: mpsc::channel(1).0, conn: conn.clone() },
             };
             (Arc::new(m), rx)
         };
@@ -2212,7 +2229,7 @@ mod tests {
         // Kopan onaysiz doner.
         let old = room.members()[0].conn.clone();
         old.close(LOST.into(), b"deneme");
-        guard(&room.grace).insert(ep.id(), Instant::now() + GRACE);
+        guard(&room.grace).insert(ep.id(), (Instant::now() + GRACE, None));
         until("koptu", 5, || room.members().iter().all(|m| m.conn.stable_id() != old.stable_id())).await;
         until("onaysiz dondu", 20, || room.members().len() == 1 && sees()).await;
         assert!(room.waiting().is_empty());
@@ -2285,7 +2302,7 @@ mod tests {
 
         // Ekranini baskasi gosterirken oda sahibinin izni gecmez.
         let (b, be) = peer("Banu").await;
-        tokio::spawn(view(b.clone(), be.clone(), Target::Code(room.code()), String::new()));
+        tokio::spawn(seen(b.clone(), be.clone(), room.code()));
         until("Banu goruyor", 30, || b.frames.load(SeqCst) > 0).await;
         g.reel_start();
         assert!(g.reel.on());
@@ -2409,7 +2426,7 @@ mod tests {
         // Sinir: dolu odada yeni kamera acilmaz.
         let fill = || {
             let o = m(tb);
-            let x = Arc::new(Member { cam: true.into(), tx: mpsc::channel(1).0, cams: mpsc::channel(1).0, back: o.back.clone(), name: "x".into(), id: o.id, conn: o.conn.clone(), low: false.into(), fit: Mutex::new(Fit::new()), rate: Mutex::new(Rate::new(Instant::now())), flow: Flow::default(), seq: 0.into(), queued: 0.into(), need: true.into(), hears: false.into(), rec: false.into(), no_rec: true.into(), caps: 0, tag: 200, mic: false.into(), sees: false.into(), cam_turn: 0.into(), cam_gen: 0.into(), cam_ok: Default::default(), since: Instant::now() });
+            let x = Arc::new(Member { cam: true.into(), tx: mpsc::channel(1).0, cams: mpsc::channel(1).0, back: o.back.clone(), name: "x".into(), id: o.id, conn: o.conn.clone(), low: false.into(), fit: Mutex::new(Fit::new()), rate: Mutex::new(Rate::new(Instant::now())), flow: Flow::default(), seq: 0.into(), queued: 0.into(), need: true.into(), hears: false.into(), away: None.into(), rec: false.into(), no_rec: true.into(), caps: 0, tag: 200, mic: false.into(), sees: false.into(), cam_turn: 0.into(), cam_gen: 0.into(), cam_ok: Default::default(), since: Instant::now() });
             guard(&room.members).push(x);
         };
         while room.cams_on() < cam::MAX_ON { fill(); }
@@ -2595,6 +2612,14 @@ mod tests {
     }
 
     /// Uye ekranini gosterir: izin, dagitim, karartma, kesme, reddetme, kopma.
+    /// Odaya girer; baglanti biterse kullanicinin gorecegi nedeni yazar.
+    async fn seen(s: Arc<Shared>, e: Endpoint, code: String) {
+        let t = Instant::now();
+        view(s.clone(), e, Target::Code(code), String::new()).await;
+        let (name, msg) = { let s = s.lock(); (s.my_name.clone(), s.view_msg.clone()) };
+        println!("  {name} ayrildi, {:?} sonra: {msg:?}", t.elapsed());
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     #[ignore]
     async fn room_member_presents() {
@@ -2607,7 +2632,7 @@ mod tests {
         let (a, ae) = peer("Ali").await;
         let (b, be) = peer("Banu").await;
         for (s, e) in [(&a, &ae), (&b, &be)] {
-            tokio::spawn(view(s.clone(), e.clone(), Target::Code(room.code()), String::new()));
+            tokio::spawn(seen(s.clone(), e.clone(), room.code()));
         }
         until("ikisi de goruyor", 30, || a.frames.load(SeqCst) > 0 && b.frames.load(SeqCst) > 0).await;
         let first = capture::monitors()[0].id;
@@ -2794,6 +2819,15 @@ mod tests {
         assert!(room.members().first().is_some_and(|m| m.conn.stable_id() == id) && g.frames.load(SeqCst) == 0);
         room.hide(false);
         until("goruntu geldi", 5, || g.frames.load(SeqCst) > 0).await;
+        // Arka plandaki telefon: koparsa 5 dakika beklenir, istedigi daha uzun olsa da.
+        let (m, t) = (room.members()[0].clone(), g.lock().view.as_ref().unwrap().tx.clone());
+        t.send(ToHost::Away(u16::MAX)).unwrap();
+        until("arka planda", 15, || guard(&m.away).is_some()).await;
+        assert!(room.gone(&m.conn, true));
+        assert!(guard(&room.grace).get(&m.id).is_some_and(|t| (290..=300).contains(&(t.0 - Instant::now()).as_secs())));
+        assert_eq!(room.away().iter().map(|a| a.1.clone()).collect::<Vec<_>>(), [m.name.clone()]);
+        room.stop_waiting(m.id);
+        assert!(room.away().is_empty() && room.check(&[], m.id, "", true, false).is_err());
         room.close();
     }
 
