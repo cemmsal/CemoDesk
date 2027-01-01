@@ -1,0 +1,52 @@
+//! CemoDesk telefon cekirdegi. Asagidaki uc dosya PC programininkiyle aynidir, kopyasi yoktur:
+//! onay, sifre, numara ve IP gizleme iki tarafta da tek yerden degisir.
+#[path = "../../../src/code.rs"]
+#[allow(dead_code)]
+mod code;
+#[path = "../../../src/fast.rs"]
+#[allow(dead_code)]
+mod fast;
+#[path = "../../../src/proto.rs"]
+#[allow(dead_code)]
+mod proto;
+
+/// PC'de pano.rs'ten gelen tek sayi: en buyuk mesaj boyu iki tarafta ayni olmali.
+mod clip {
+    pub const MAX_TEXT: usize = 200 * 1024;
+}
+
+mod update {
+    pub fn mismatch() -> &'static str {
+        "Sürümleriniz farklı. Telefondaki ve bilgisayardaki CemoDesk'i güncelleyin."
+    }
+}
+
+/// PC'deki net.rs'in, ortak dosyalarin kullandigi kadari.
+mod net {
+    use iroh::{Endpoint, SecretKey, endpoint::{QuicTransportConfig, presets}};
+    use std::{sync::Mutex, time::Duration};
+
+    pub const APPROVAL_SECS: u64 = 60;
+
+    #[derive(Default)]
+    pub struct Shared {
+        pub spare: Mutex<Option<crate::fast::Fast>>,
+    }
+    impl Shared {
+        pub fn relays(&self) -> bool { false }
+    }
+
+    pub fn builder(key: SecretKey) -> iroh::endpoint::Builder {
+        let t = QuicTransportConfig::builder()
+            .max_idle_timeout(Duration::from_secs(10).try_into().ok())
+            .keep_alive_interval(Duration::from_secs(3))
+            .default_path_max_idle_timeout(Duration::from_secs(9))
+            .default_path_keep_alive_interval(Duration::from_secs(3))
+            .build();
+        Endpoint::builder(presets::N0).secret_key(key).alpns(vec![crate::proto::ALPN.to_vec()]).transport_config(t)
+    }
+}
+
+#[cfg(target_os = "android")]
+mod android;
+pub mod izle;

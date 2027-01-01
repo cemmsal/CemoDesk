@@ -2130,6 +2130,27 @@ mod tests {
         assert!(v.frame.lock().unwrap().is_none());
     }
 
+    /// Telefon cekirdegi (mobil/cekirdek) gercek bir oturumda: numarayla bulur, sifreyle girer, izler, yazar.
+    /// Once orada `cargo build --release --example izle`; yolu CEMO_IZLE ile verilir.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn phone_core_watches() {
+        crate::dpi_aware();
+        let (h, _he) = peer("Ev", false).await;
+        h.lock().unattended = Some("654321".into());
+        until("numara hazir", || h.lock().code_ready).await;
+        let (exe, num) = (std::env::var("CEMO_IZLE").unwrap(), h.lock().code.clone());
+        let wrong = { let (e, n) = (exe.clone(), num.clone()); tokio::task::spawn_blocking(move || std::process::Command::new(e).args([&n, "111111", "1"]).output().unwrap()).await.unwrap() };
+        assert!(String::from_utf8_lossy(&wrong.stdout).contains("Şifre yanlış"), "{}", String::from_utf8_lossy(&wrong.stdout));
+        let run = tokio::task::spawn_blocking(move || std::process::Command::new(exe).args([&num, "654321", "12"]).output().unwrap());
+        until("telefon iceride", || h.lock().host.is_some()).await;
+        until("telefonun yazisi geldi", || h.lock().host.as_ref().is_some_and(|x| x.talk.lock().unwrap().lines.iter().any(|l| l.1 == "selam"))).await;
+        let o = run.await.unwrap();
+        println!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        assert!(o.status.success());
+        until("ayrildi", || h.lock().host.is_none()).await;
+    }
+
     /// Ortak aktarma sunucusunun ham hizi.
     #[tokio::test(flavor = "multi_thread")]
     #[ignore]

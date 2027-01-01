@@ -1,0 +1,61 @@
+package com.cemodesk.mobil
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+data class Arkadas(val id: String, val ad: String, val sifre: String, val son: Long)
+
+/** Kimlik ve sifreler, telefonun guvenlik cipindeki bir anahtarla sifrelenmis durur. */
+class Kasa(ctx: Context) {
+    private val d = ctx.getSharedPreferences("kasa", Context.MODE_PRIVATE)
+
+    private fun anahtar(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey(AD, null) as? SecretKey)?.let { return it }
+        val u = KeyGenParameterSpec.Builder(AD, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setKeySize(256).build()
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply { init(u) }.generateKey()
+    }
+
+    private fun koy(k: String, v: ByteArray) {
+        val c = Cipher.getInstance(MOD).apply { init(Cipher.ENCRYPT_MODE, anahtar()); updateAAD(k.toByteArray()) }
+        d.edit().putString(k, Base64.encodeToString(c.iv + c.doFinal(v), Base64.NO_WRAP)).commit()
+    }
+
+    private fun al(k: String): ByteArray? = runCatching {
+        val b = Base64.decode(d.getString(k, null) ?: return null, Base64.NO_WRAP)
+        val c = Cipher.getInstance(MOD).apply { init(Cipher.DECRYPT_MODE, anahtar(), GCMParameterSpec(128, b, 0, 12)); updateAAD(k.toByteArray()) }
+        c.doFinal(b, 12, b.size - 12)
+    }.getOrNull()
+
+    /** Telefonun kimligi: karsi taraf seni bundan tanir. Okunamazsa yenisi uretilir, arkadaslarin yeniden onaylar. */
+    fun kimlik(): ByteArray = al("kimlik")?.takeIf { it.size == 32 } ?: Cekirdek.yeniAnahtar()!!.also { koy("kimlik", it) }
+
+    fun arkadaslar(): List<Arkadas> = runCatching {
+        val a = JSONArray(String(al("arkadaslar") ?: return emptyList()))
+        List(a.length()) { i -> a.getJSONObject(i).let { Arkadas(it.getString("id"), it.getString("ad"), it.optString("sifre"), it.optLong("son")) } }
+    }.getOrDefault(emptyList())
+
+    fun arkadaslar(l: List<Arkadas>) {
+        val a = JSONArray()
+        l.forEach { a.put(JSONObject().put("id", it.id).put("ad", it.ad).put("sifre", it.sifre).put("son", it.son)) }
+        koy("arkadaslar", a.toString().toByteArray())
+    }
+
+    fun sayi(k: String, yoksa: Int) = d.getInt(k, yoksa)
+    fun sayiYaz(k: String, v: Int) = d.edit().putInt(k, v).apply()
+    var takma: String
+        get() = d.getString("takma", "") ?: ""
+        set(v) = d.edit().putString("takma", v).apply()
+
+    private companion object { const val AD = "cemodesk"; const val MOD = "AES/GCM/NoPadding" }
+}
