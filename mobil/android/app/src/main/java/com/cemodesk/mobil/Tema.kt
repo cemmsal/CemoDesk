@@ -76,15 +76,17 @@ object Simge {
     val kilit = "M7.5,10.5h9a2.5,2.5 0 0,1 2.5,2.5v4.5a2.5,2.500 0 0,1 -2.5,2.5h-9a2.5,2.5 0 0,1 -2.5,-2.5v-4.5a2.5,2.5 0 0,1 2.5,-2.5ZM8,10.5V8a4,4 0 0,1 8,0v2.5"
     val grup = daire(9f, 8f, 3.2f) + "M3,19c0,-3.2 2.6,-5.2 6,-5.2s6,2 6,5.2M16,5.2a3.2,3.2 0 0,1 0,5.8M17.5,14.2c2.2,.6 3.7,2.3 3.7,4.8"
     val uyari = daire(12f, 12f, 8.5f) + "M12,7.5v5.5M12,16.3v.1"
+    val yildiz = "M12,3.5l2.6,5.4l5.9,.8l-4.3,4.1l1,5.900L12,16.900l-5.200,2.800l1,-5.900l-4.300,-4.100l5.900,-.8Z"
+    val ara = daire(10.5f, 10.5f, 6f) + "M15,15l5,5"
     val cop = "M5,7h14M10,7V4.500h4V7M7,7l.8,12.500h8.4L17,7"
 }
 
 @Composable
-fun Ikon(yol: String, boy: Dp = 22.dp, renk: Color = LocalRenk.current.yazi) {
+fun Ikon(yol: String, boy: Dp = 22.dp, renk: Color = LocalRenk.current.yazi, dolu: Boolean = false) {
     val p = remember(yol) { addPathNodes(yol).toPath() }
     Canvas(Modifier.size(boy)) {
         val o = size.width / 24f
-        scale(o, o, androidx.compose.ui.geometry.Offset.Zero) { drawPath(p, renk, style = Stroke(1.9f, cap = StrokeCap.Round, join = StrokeJoin.Round)) }
+        scale(o, o, androidx.compose.ui.geometry.Offset.Zero) { if (dolu) drawPath(p, renk); drawPath(p, renk, style = Stroke(1.9f, cap = StrokeCap.Round, join = StrokeJoin.Round)) }
     }
 }
 

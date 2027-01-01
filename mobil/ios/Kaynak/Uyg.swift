@@ -112,6 +112,12 @@ struct Olcum { var kare = 0; var ms = 0; var mbit = 0.0; var toplamMb = 0; var d
     func bitir() { nesil += 1; kapandi = false; d.asama = "bos"; Cekirdek.emir(.bitir) }
     func kaliteSec(_ q: Int) { kaliteElle = true; kalite = q; Cekirdek.emir(.kalite, q) }
     func yaz(_ s: String) { Cekirdek.sira.async { cemo_yaz(s) } }
+    func yildiz(_ a: Arkadas) {
+        guard let i = arkadaslar.firstIndex(where: { $0.id == a.id }) else { return }
+        arkadaslar[i].favori = !a.yildizli
+        let l = arkadaslar
+        Cekirdek.sira.async { Kasa.arkadaslar(l) }
+    }
     func sil(_ a: Arkadas) { arkadaslar.removeAll { $0.id == a.id }; let l = arkadaslar; Cekirdek.sira.async { Kasa.arkadaslar(l) } }
 
     private func yeni(_ y: Durum) {
@@ -122,7 +128,7 @@ struct Olcum { var kare = 0; var ms = 0; var mbit = 0.0; var toplamMb = 0; var d
         if y.oda { kime = y.ad; return }
         let eski = arkadaslar.first { $0.id == y.kimlik }
         // Ad degisse de listemdeki kalir: taniyan anahtardir, ad degil.
-        let a = Arkadas(id: y.kimlik, ad: eski?.ad ?? (y.ad.components(separatedBy: " (").first ?? y.ad), sifre: sifre.isEmpty ? eski?.sifre ?? "" : sifre, son: Date())
+        let a = Arkadas(id: y.kimlik, ad: eski?.ad ?? (y.ad.components(separatedBy: " (").first ?? y.ad), sifre: sifre.isEmpty ? eski?.sifre ?? "" : sifre, son: Date(), favori: eski?.favori)
         kime = a.ad
         arkadaslar = [a] + arkadaslar.filter { $0.id != a.id }
         let l = arkadaslar
@@ -168,7 +174,10 @@ struct Olcum { var kare = 0; var ms = 0; var mbit = 0.0; var toplamMb = 0; var d
         u.tema = o["CEMO_TEMA"].flatMap(Int.init) ?? 2
         u.kime = "Mert"
         u.olcum = Olcum(kare: 58, ms: 41, mbit: 9.4, toplamMb: 212)
-        if e != "bos" { u.arkadaslar = ["Mert", "Deniz", "Ali", "Zeynep"].map { Arkadas(id: $0, ad: $0, sifre: $0 == "Mert" ? "x" : "", son: Date()) } }
+        if e != "bos" {
+            let cok = ["Mert", "Deniz", "Ali", "Zeynep", "Işıl", "İbrahim", "Çağrı", "Gökçe", "Umut", "Selin", "Barış", "Ece"]
+            u.arkadaslar = cok.prefix(o["CEMO_KISI"].flatMap(Int.init) ?? 4).map { Arkadas(id: $0, ad: $0, sifre: $0 == "Mert" ? "x" : "", son: Date(), favori: ["Ali", "Selin"].contains($0)) }
+        }
         u.d = Durum(hazir: true)
         switch e {
         case "numara": u.sekme = 1

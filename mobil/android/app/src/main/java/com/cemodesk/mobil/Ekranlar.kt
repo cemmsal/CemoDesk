@@ -1,21 +1,29 @@
 package com.cemodesk.mobil
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -23,6 +31,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -30,23 +39,34 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 @Composable
 fun Uygulama(ana: Ana?) {
@@ -102,57 +122,124 @@ private fun Sekmeler() {
     }
 }
 
+/** Buyuk/kucuk ve Turkce harf farki gozetilmeden arama ("ışık" ile "ISIK" aynidir). */
+internal fun sade(s: String) = java.text.Normalizer.normalize(s.replace('ı', 'i').replace('İ', 'i'), java.text.Normalizer.Form.NFD)
+    .replace(Regex("\\p{Mn}+"), "").lowercase(java.util.Locale.ROOT).trim()
+
 @Composable
 private fun ColumnScope.Arkadaslar() {
     val r = LocalRenk.current
-    val l = Uyg.arkadaslar
+    val hepsi = Uyg.arkadaslar
+    var ara by rememberSaveable { mutableStateOf("") }
     var silinecek by remember { mutableStateOf<Arkadas?>(null) }
     Baslik("Kimi izleyelim?")
     if (!Uyg.d.hazir) Yazi("İnternete bağlanıyor...", boy = 14.sp, renk = r.soluk)
-    if (l.isEmpty()) {
-        Kart(kose = 28.dp, ara = 14.dp, ic = androidx.compose.foundation.layout.PaddingValues(20.dp)) {
+    if (hepsi.isEmpty()) {
+        Kart(kose = 28.dp, ara = 14.dp, ic = PaddingValues(20.dp)) {
             Yazi("Henüz kimse yok", boy = 20.sp, kalin = FontWeight.Bold)
             Yazi("Arkadaşının bilgisayarında yazan 9 haneli numarayla bağlan. Sonra burada tek dokunuşla açılır.", boy = 15.sp, renk = r.soluk)
             Dugme("Numarayla bağlan", Modifier.fillMaxWidth(), ikon = Simge.numara) { Uyg.sekme = 1 }
         }
         return
     }
-    val ilk = l[0]
-    Kart(kose = 28.dp, ara = 18.dp, ic = androidx.compose.foundation.layout.PaddingValues(20.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Harf(ilk.ad, 64.dp)
-            Column(Modifier.weight(1f)) {
-                Yazi("Son izlediğin", boy = 13.sp, renk = r.soluk)
-                Yazi(ilk.ad, boy = 22.sp, kalin = FontWeight.Bold, satir = 1)
-                Yazi(izin(ilk), boy = 14.sp, renk = r.soluk)
+    val cok = hepsi.size >= 8
+    if (cok) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Ikon(Simge.ara, renk = r.soluk)
+        Alan(ara, { ara = it.take(40) }, "Arkadaş ara", Modifier.weight(1f))
+        if (ara.isNotEmpty()) Dugme("Temizle", zemin = r.yumusak, renk = r.yazi, boy = 48.dp) { ara = "" }
+    }
+    val aranan = if (cok) sade(ara) else ""
+    val l = if (aranan.isEmpty()) hepsi.drop(1) else hepsi.filter { aranan in sade(it.ad) }
+    if (aranan.isEmpty()) {
+        val ilk = hepsi[0]
+        Kart(islem(ilk) { silinecek = ilk }, kose = 28.dp, ara = 18.dp, ic = PaddingValues(20.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Harf(ilk.ad, 64.dp)
+                Column(Modifier.weight(1f)) {
+                    Yazi("Son izlediğin", boy = 13.sp, renk = r.soluk)
+                    Yazi(ilk.ad, boy = 22.sp, kalin = FontWeight.Bold, satir = 1)
+                    Yazi(izin(ilk), boy = 14.sp, renk = r.soluk)
+                }
+                Yildiz(ilk)
+            }
+            Dugme("Ekranını izle", Modifier.fillMaxWidth(), ikon = Simge.goz) { Uyg.izle(ilk.id, ilk.sifre, ilk.ad) }
+        }
+    } else if (l.isEmpty()) Yazi("\"${ara.trim()}\" adında arkadaşın yok.", renk = r.soluk)
+    val (fav, diger) = l.partition { it.favori }
+    Bolum("Favoriler", fav) { silinecek = it }
+    Bolum(if (fav.isEmpty()) "Diğer arkadaşların" else "Diğerleri", diger) { silinecek = it }
+
+    silinecek?.let { a ->
+        Dialog({ silinecek = null }) {
+            Kart(kose = 28.dp, ara = 14.dp, ic = PaddingValues(22.dp)) {
+                Yazi("${a.ad} listeden çıkarılsın mı?", boy = 19.sp, kalin = FontWeight.Bold)
+                Yazi((if (a.sifre.isEmpty()) "" else "Kayıtlı şifresi de bu telefondan silinir. ") + "Yeniden eklemek için numarasıyla bağlanman gerekir.", boy = 15.sp, renk = r.soluk)
+                Dugme("Listeden çıkar", Modifier.fillMaxWidth(), Color.Transparent, r.kotu, cerceve = r.kotu, boy = 50.dp) { Uyg.sil(a); silinecek = null }
+                Dugme("Vazgeç", Modifier.fillMaxWidth(), r.yumusak, r.yazi, boy = 50.dp) { silinecek = null }
             }
         }
-        Dugme("Ekranını izle", Modifier.fillMaxWidth(), ikon = Simge.goz) { Uyg.izle(ilk.id, ilk.sifre, ilk.ad) }
     }
-    if (l.size > 1) {
-        Yazi("Diğer arkadaşların", boy = 17.sp, kalin = FontWeight.SemiBold)
-        Kart(ic = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 4.dp)) {
-            l.drop(1).forEachIndexed { i, a ->
-                if (i > 0) Cizgi()
-                Row(Modifier.heightIn(min = 70.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                    Harf(a.ad, 44.dp)
-                    Column(Modifier.weight(1f)) { Yazi(a.ad, kalin = FontWeight.SemiBold, satir = 1); Yazi(izin(a), boy = 13.sp, renk = r.soluk) }
-                    Dugme("İzle", Modifier.semantics { contentDescription = "${a.ad} ekranını izle" }, r.yumusak, r.yazi, boy = 48.dp) { Uyg.izle(a.id, a.sifre, a.ad) }
+}
+
+@Composable
+private fun Bolum(baslik: String, l: List<Arkadas>, sil: (Arkadas) -> Unit) {
+    if (l.isEmpty()) return
+    val r = LocalRenk.current
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Yazi(baslik, Modifier.semantics { heading() }, 17.sp, kalin = FontWeight.SemiBold)
+        l.forEach { a ->
+            key(a.id) {
+                Kayan(a, { sil(a) }) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 70.dp).padding(start = 14.dp, end = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                        Harf(a.ad, 44.dp)
+                        Column(Modifier.weight(1f)) { Yazi(a.ad, kalin = FontWeight.SemiBold, satir = 1); Yazi(izin(a), boy = 13.sp, renk = r.soluk) }
+                        Yildiz(a)
+                        Dugme("İzle", Modifier.semantics { contentDescription = "${a.ad} ekranını izle" }, r.yumusak, r.yazi, boy = 48.dp) { Uyg.izle(a.id, a.sifre, a.ad) }
+                    }
                 }
             }
         }
     }
-    val s = silinecek
-    if (s == null) Dugme("Listeyi düzenle", Modifier.align(Alignment.CenterHorizontally), Color.Transparent, r.simge, boy = 46.dp) { silinecek = ilk }
-    else Kart(ara = 4.dp) {
-        Yazi("Kimi listeden çıkaralım?", kalin = FontWeight.SemiBold)
-        l.forEach { a ->
-            Row(Modifier.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-                Yazi(a.ad, Modifier.weight(1f), satir = 1)
-                Dugme("Çıkar", zemin = Color.Transparent, renk = r.kotu, cerceve = r.kotu, boy = 44.dp) { Uyg.sil(a); if (Uyg.arkadaslar.isEmpty()) silinecek = null }
-            }
-        }
-        Dugme("Tamam", Modifier.fillMaxWidth(), r.yumusak, r.yazi, boy = 48.dp) { silinecek = null }
+}
+
+@Composable
+private fun Yildiz(a: Arkadas) {
+    val r = LocalRenk.current
+    Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button) { Uyg.yildiz(a) }.semantics { contentDescription = if (a.favori) "${a.ad} favorilerden çıkar" else "${a.ad} favorilere ekle" }, Alignment.Center) {
+        Ikon(Simge.yildiz, renk = if (a.favori) r.uyari else r.soluk, dolu = a.favori)
+    }
+}
+
+/** Kaydiramayan icin: basili tutunca silme sorusu; TalkBack iki islemi de okur. */
+private fun islem(a: Arkadas, sil: () -> Unit) = Modifier
+    .pointerInput(a.id) { detectTapGestures(onLongPress = { sil() }) }
+    .semantics {
+        customActions = listOf(
+            CustomAccessibilityAction(if (a.favori) "Favorilerden çıkar" else "Favorilere ekle") { Uyg.yildiz(a); true },
+            CustomAccessibilityAction("Listeden çıkar") { sil(); true },
+        )
+    }
+
+/** Sola cekince "Çıkar" dugmesi acik kalir, saga cekip birakinca yildiz degisir. */
+@Composable
+private fun Kayan(a: Arkadas, sil: () -> Unit, icerik: @Composable () -> Unit) {
+    val r = LocalRenk.current
+    val s = RoundedCornerShape(22.dp)
+    val kapsam = rememberCoroutineScope()
+    val x = remember { Animatable(0f) }
+    val en = with(LocalDensity.current) { 96.dp.toPx() }
+    Box(Modifier.fillMaxWidth().clip(s)) {
+        if (x.value < 0) Box(Modifier.matchParentSize().background(r.kirmizi), Alignment.CenterEnd) {
+            Box(Modifier.width(96.dp).fillMaxHeight().clickable(role = Role.Button) { kapsam.launch { x.animateTo(0f) }; sil() }, Alignment.Center) { Yazi("Çıkar", renk = Color.White, kalin = FontWeight.SemiBold) }
+        } else if (x.value > 0) Box(Modifier.matchParentSize().background(r.yumusak).padding(start = 36.dp), Alignment.CenterStart) { Ikon(Simge.yildiz, renk = r.uyari, dolu = !a.favori) }
+        Box(
+            Modifier.offset { IntOffset(x.value.roundToInt(), 0) }.clip(s).background(r.kart).border(1.dp, r.cizgi, s)
+                .draggable(rememberDraggableState { d -> kapsam.launch { x.snapTo((x.value + d).coerceIn(-en, en)) } }, Orientation.Horizontal, onDragStopped = {
+                    if (x.value > en * .7f) Uyg.yildiz(a)
+                    x.animateTo(if (x.value < -en / 2) -en else 0f)
+                })
+                .then(islem(a, sil)),
+        ) { icerik() }
     }
 }
 

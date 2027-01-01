@@ -12,7 +12,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-data class Arkadas(val id: String, val ad: String, val sifre: String, val son: Long)
+data class Arkadas(val id: String, val ad: String, val sifre: String, val son: Long, val favori: Boolean = false)
 
 /** Kimlik ve sifreler, telefonun guvenlik cipindeki bir anahtarla sifrelenmis durur. */
 class Kasa(ctx: Context) {
@@ -53,12 +53,12 @@ class Kasa(ctx: Context) {
 
     fun arkadaslar(): List<Arkadas> = runCatching {
         val a = JSONArray(String(al("arkadaslar") ?: return emptyList()))
-        List(a.length()) { i -> a.getJSONObject(i).let { Arkadas(it.getString("id"), it.getString("ad"), it.optString("sifre"), it.optLong("son")) } }
+        List(a.length()) { i -> a.getJSONObject(i).let { Arkadas(it.getString("id"), it.getString("ad"), it.optString("sifre"), it.optLong("son"), it.optBoolean("favori")) } }
     }.getOrDefault(emptyList())
 
     fun arkadaslar(l: List<Arkadas>) {
         val a = JSONArray()
-        l.forEach { a.put(JSONObject().put("id", it.id).put("ad", it.ad).put("sifre", it.sifre).put("son", it.son)) }
+        l.forEach { a.put(JSONObject().put("id", it.id).put("ad", it.ad).put("sifre", it.sifre).put("son", it.son).put("favori", it.favori)) }
         koy("arkadaslar", a.toString().toByteArray())
     }
 

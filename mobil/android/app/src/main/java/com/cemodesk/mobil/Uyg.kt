@@ -111,6 +111,7 @@ object Uyg {
 
     fun yaz(s: String) { sira.execute { Cekirdek.yaz(s) } }
 
+    fun yildiz(a: Arkadas) { arkadaslar = arkadaslar.map { if (it.id == a.id) it.copy(favori = !it.favori) else it }; val l = arkadaslar; sira.execute { kasa.arkadaslar(l) } }
     fun sil(a: Arkadas) { arkadaslar = arkadaslar.filter { it.id != a.id }; val l = arkadaslar; sira.execute { kasa.arkadaslar(l) } }
 
     private val bagli get() = d.asama in listOf("ariyor", "onay", "izliyor", "kopuk")
@@ -155,7 +156,7 @@ object Uyg {
             if (y.oda) { kime = y.ad; return }
             val eski = arkadaslar.find { it.id == y.kimlik }
             // Ad degisse de listemdeki kalir: taniyan anahtardir, ad degil.
-            val a = Arkadas(y.kimlik, eski?.ad ?: y.ad.substringBefore(" ("), sifre.ifEmpty { eski?.sifre ?: "" }, System.currentTimeMillis())
+            val a = Arkadas(y.kimlik, eski?.ad ?: y.ad.substringBefore(" ("), sifre.ifEmpty { eski?.sifre ?: "" }, System.currentTimeMillis(), eski?.favori == true)
             kime = a.ad
             arkadaslar = listOf(a) + arkadaslar.filter { it.id != a.id }
             val l = arkadaslar

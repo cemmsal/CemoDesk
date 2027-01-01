@@ -68,13 +68,16 @@ private struct Sekmeler: View {
     @EnvironmentObject private var u: Uyg
     @Environment(\.renk) private var r
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                switch u.sekme { case 0: Arkadaslar(); case 1: Numara(); default: Ayarlar() }
+        Group {
+            if u.sekme == 0 { Arkadaslar() } // kaydirarak silme icin kendi listesi var
+            else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) { if u.sekme == 1 { Numara() } else { Ayarlar() } }
+                        .padding(.horizontal, 20).padding(.top, 22).padding(.bottom, 16).frame(maxWidth: 560).frame(maxWidth: .infinity)
+                }
+                .scrollDismissesKeyboard(.interactively)
             }
-            .padding(.horizontal, 20).padding(.top, 22).padding(.bottom, 16).frame(maxWidth: 560).frame(maxWidth: .infinity)
         }
-        .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom) {
             HStack(spacing: 4) {
                 ForEach(Array([("person", "Arkadaşlar"), ("number", "Numara"), ("slider.horizontal.3", "Ayarlar")].enumerated()), id: \.offset) { i, s in
@@ -91,57 +94,135 @@ private struct Sekmeler: View {
     }
 }
 
+/// Buyuk/kucuk ve Turkce harf farki gozetilmeden arama ("ışık" ile "ISIK" aynidir).
+private func sade(_ s: String) -> String {
+    s.replacingOccurrences(of: "ı", with: "i").folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en")).trimmingCharacters(in: .whitespaces)
+}
+
 private struct Arkadaslar: View {
     @EnvironmentObject private var u: Uyg
     @Environment(\.renk) private var r
-    @State private var duzenle = false
+    @State private var ara = ""
+    @State private var silinecek: Arkadas?
     private func izin(_ a: Arkadas) -> String { a.sifre.isEmpty ? "Onayı gerekebilir" : "Şifren kayıtlı" }
+    private var aranan: String { sade(ara) }
+
     var body: some View {
-        Text("Kimi izleyelim?").font(.title.bold())
-        if !u.d.hazir { Text("İnternete bağlanıyor...").font(.subheadline).foregroundStyle(r.soluk) }
-        if let ilk = u.arkadaslar.first {
-            Kart(kose: 28, ic: .init(top: 20, leading: 20, bottom: 20, trailing: 20), ara: 18) {
-                HStack(spacing: 14) {
-                    Harf(ad: ilk.ad, boy: 64)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Son izlediğin").font(.footnote).foregroundStyle(r.soluk)
-                        Text(ilk.ad).font(.title2.bold()).lineLimit(1)
-                        Text(izin(ilk)).font(.subheadline).foregroundStyle(r.soluk)
-                    }
-                }
-                Dugme(ad: "Ekranını izle", simge: "eye") { u.izle(ilk.id, ilk.sifre, ilk.ad) }
+        let hepsi = u.arkadaslar, cok = hepsi.count >= 8
+        let ariyor = cok && !aranan.isEmpty
+        let l = ariyor ? hepsi.filter { sade($0.ad).contains(aranan) } : Array(hepsi.dropFirst())
+        let fav = l.filter(\.yildizli), diger = l.filter { !$0.yildizli }
+        List {
+            Group {
+                Text("Kimi izleyelim?").font(.title.bold()).accessibilityAddTraits(.isHeader)
+                if !u.d.hazir { Text("İnternete bağlanıyor...").font(.subheadline).foregroundStyle(r.soluk) }
+                if cok { arama }
+                if let ilk = hepsi.first {
+                    if !ariyor { buyuk(ilk) }
+                } else { bos }
             }
-            if u.arkadaslar.count > 1 {
-                Text("Diğer arkadaşların").font(.headline)
-                Kart(ic: .init(top: 4, leading: 14, bottom: 4, trailing: 14)) {
-                    ForEach(u.arkadaslar.dropFirst()) { a in
-                        if a != u.arkadaslar[1] { r.cizgi.frame(height: 1) }
-                        HStack(spacing: 12) {
-                            Harf(ad: a.ad, boy: 44)
-                            VStack(alignment: .leading) { Text(a.ad).fontWeight(.semibold).lineLimit(1); Text(izin(a)).font(.footnote).foregroundStyle(r.soluk) }
-                            Spacer(minLength: 0)
-                            Dugme(ad: "İzle", tur: .yumusak, boy: 46, genis: false) { u.izle(a.id, a.sifre, a.ad) }.accessibilityLabel("\(a.ad) ekranını izle")
-                        }
-                        .frame(minHeight: 70)
-                    }
+            .modifier(Sade(ust: 7))
+            if ariyor && l.isEmpty { Text("\"\(ara.trimmingCharacters(in: .whitespaces))\" adında arkadaşın yok.").foregroundStyle(r.soluk).modifier(Sade(ust: 10)) }
+            bolum("Favoriler", fav)
+            bolum(fav.isEmpty ? "Diğer arkadaşların" : "Diğerleri", diger)
+        }
+        .listStyle(.plain).scrollContentBackground(.hidden).environment(\.defaultMinListRowHeight, 0)
+        .scrollDismissesKeyboard(.immediately)
+        .frame(maxWidth: 560).frame(maxWidth: .infinity)
+        .confirmationDialog("\(silinecek?.ad ?? "") listeden çıkarılsın mı?", isPresented: Binding(get: { silinecek != nil }, set: { if !$0 { silinecek = nil } }), titleVisibility: .visible, presenting: silinecek) { a in
+            Button("Listeden çıkar", role: .destructive) { withAnimation { u.sil(a) } }
+            Button("Vazgeç", role: .cancel) {}
+        } message: { a in
+            Text(a.sifre.isEmpty ? "Yeniden eklemek için numarasıyla bağlanman gerekir." : "Kayıtlı şifresi de bu telefondan silinir. Yeniden eklemek için numarasıyla bağlanman gerekir.")
+        }
+    }
+
+    private var arama: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass").foregroundStyle(r.soluk).accessibilityHidden(true)
+            TextField("Arkadaş ara", text: $ara).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.search).frame(minHeight: 28)
+            if !ara.isEmpty { Button { ara = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(r.soluk).frame(width: 32, height: 32) }.buttonStyle(.plain).accessibilityLabel("Aramayı temizle") }
+        }
+        .modifier(Alan())
+    }
+
+    private var bos: some View {
+        Kart(kose: 28, ic: .init(top: 20, leading: 20, bottom: 20, trailing: 20), ara: 14) {
+            Text("Henüz kimse yok").font(.title3.bold())
+            Text("Arkadaşının bilgisayarında yazan 9 haneli numarayla bağlan. Sonra burada tek dokunuşla açılır.").font(.subheadline).foregroundStyle(r.soluk)
+            Dugme(ad: "Numarayla bağlan", simge: "number") { u.sekme = 1 }
+        }
+    }
+
+    private func buyuk(_ a: Arkadas) -> some View {
+        Kart(kose: 28, ic: .init(top: 20, leading: 20, bottom: 20, trailing: 20), ara: 18) {
+            HStack(spacing: 14) {
+                Harf(ad: a.ad, boy: 64)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Son izlediğin").font(.footnote).foregroundStyle(r.soluk)
+                    Text(a.ad).font(.title2.bold()).lineLimit(1)
+                    Text(izin(a)).font(.subheadline).foregroundStyle(r.soluk)
                 }
+                Spacer(minLength: 0)
+                yildiz(a)
             }
-            if duzenle {
-                Kart(ara: 4) {
-                    Text("Kimi listeden çıkaralım?").fontWeight(.semibold)
-                    ForEach(u.arkadaslar) { a in
-                        HStack { Text(a.ad).lineLimit(1); Spacer(); Dugme(ad: "Çıkar", tur: .cerceve, boy: 44, genis: false) { u.sil(a); if u.arkadaslar.isEmpty { duzenle = false } } }.frame(minHeight: 56)
-                    }
-                    Dugme(ad: "Tamam", tur: .yumusak, boy: 48) { duzenle = false }
+            Dugme(ad: "Ekranını izle", simge: "eye") { u.izle(a.id, a.sifre, a.ad) }
+        }
+        .modifier(islem(a))
+    }
+
+    @ViewBuilder private func bolum(_ baslik: String, _ l: [Arkadas]) -> some View {
+        if !l.isEmpty {
+            Text(baslik).font(.headline).accessibilityAddTraits(.isHeader).modifier(Sade(ust: 12, alt: 4))
+            ForEach(l) { a in
+                HStack(spacing: 12) {
+                    Harf(ad: a.ad, boy: 44)
+                    VStack(alignment: .leading) { Text(a.ad).fontWeight(.semibold).lineLimit(1); Text(izin(a)).font(.footnote).foregroundStyle(r.soluk) }
+                    Spacer(minLength: 0)
+                    yildiz(a)
+                    Dugme(ad: "İzle", tur: .yumusak, boy: 46, genis: false) { u.izle(a.id, a.sifre, a.ad) }.accessibilityLabel("\(a.ad) ekranını izle")
                 }
-            } else { Dugme(ad: "Listeyi düzenle", tur: .bos, boy: 46) { duzenle = true } }
-        } else {
-            Kart(kose: 28, ic: .init(top: 20, leading: 20, bottom: 20, trailing: 20), ara: 14) {
-                Text("Henüz kimse yok").font(.title3.bold())
-                Text("Arkadaşının bilgisayarında yazan 9 haneli numarayla bağlan. Sonra burada tek dokunuşla açılır.").font(.subheadline).foregroundStyle(r.soluk)
-                Dugme(ad: "Numarayla bağlan", simge: "number") { u.sekme = 1 }
+                .padding(.leading, 14).padding(.trailing, 12).frame(minHeight: 70)
+                .background(r.kart, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .overlay { RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(r.cizgi) }
+                .modifier(Sade(ust: 4, alt: 4)).modifier(islem(a))
             }
         }
+    }
+
+    private func yildiz(_ a: Arkadas) -> some View {
+        Button { withAnimation { u.yildiz(a) } } label: {
+            Image(systemName: a.yildizli ? "star.fill" : "star").font(.system(size: 19)).foregroundStyle(a.yildizli ? r.uyari : r.soluk).frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityLabel(a.yildizli ? "\(a.ad) favorilerden çıkar" : "\(a.ad) favorilere ekle")
+    }
+
+    private func islem(_ a: Arkadas) -> Islem { Islem(a: a, sil: { silinecek = a }, yildiz: { withAnimation { u.yildiz(a) } }) }
+}
+
+/// Listenin kendi cizgisi, zemini ve boslugu yerine bizimki.
+private struct Sade: ViewModifier {
+    var ust: CGFloat = 0
+    var alt: CGFloat? = nil
+    func body(content: Content) -> some View {
+        content.frame(maxWidth: .infinity, alignment: .leading).listRowInsets(.init(top: ust, leading: 20, bottom: alt ?? ust, trailing: 20)).listRowSeparator(.hidden).listRowBackground(Color.clear)
+    }
+}
+
+/// Sola cekince "Çıkar", saga cekince yildiz. Kaydiramayan icin basili tutunca ayni islemler; VoiceOver da bunlari okur.
+private struct Islem: ViewModifier {
+    var a: Arkadas
+    var sil: () -> Void
+    var yildiz: () -> Void
+    private var yazi: String { a.yildizli ? "Favoriden çıkar" : "Favori yap" }
+    func body(content: Content) -> some View {
+        content
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) { Button(action: sil) { Label("Çıkar", systemImage: "trash") }.tint(.red) }
+            .swipeActions(edge: .leading, allowsFullSwipe: true) { Button(action: yildiz) { Label(yazi, systemImage: a.yildizli ? "star.slash" : "star.fill") }.tint(.orange) }
+            .contextMenu {
+                Button(action: yildiz) { Label(yazi, systemImage: a.yildizli ? "star.slash" : "star") }
+                Button(role: .destructive, action: sil) { Label("Listeden çıkar", systemImage: "trash") }
+            }
     }
 }
 

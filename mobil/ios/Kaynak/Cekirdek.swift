@@ -16,7 +16,12 @@ enum Cekirdek {
     static func emir(_ n: Emir, _ v: Int = 0) { sira.async { cemo_emir(n.rawValue, Int32(v)) } }
 }
 
-struct Arkadas: Codable, Identifiable, Equatable { var id: String; var ad: String; var sifre: String; var son: Date }
+struct Arkadas: Codable, Identifiable, Equatable {
+    var id: String; var ad: String; var sifre: String; var son: Date
+    /// Eski kayitlarda yoktur, o yuzden bos olabilir.
+    var favori: Bool? = nil
+    var yildizli: Bool { favori == true }
+}
 
 /// Kimlik ve sifreler iPhone'un anahtar zincirinde durur, baska telefona tasinmaz.
 enum Kasa {

@@ -21,6 +21,7 @@ class EkranResmi {
     @get:Rule val c = createComposeRule()
 
     private val kisiler = listOf("Mert", "Deniz", "Ali", "Zeynep").mapIndexed { i, a -> Arkadas("$i", a, if (i == 0) "x" else "", 0) }
+    private val cok = listOf("Mert", "Deniz", "Ali", "Zeynep", "Işıl", "İbrahim", "Çağrı", "Gökçe", "Umut", "Selin", "Barış", "Ece").mapIndexed { i, a -> Arkadas("$i", a, if (i == 0) "x" else "", 0, a == "Ali" || a == "Selin") }
     private val sohbet = listOf(Satir("Mert (evpc)", "Görüntü geliyor mu?", false), Satir("Deniz (telefon)", "Evet, çok net", true), Satir("Mert (evpc)", "Birazdan başlıyorum", false))
     private val izliyor = Durum(1, 0, true, "izliyor", ad = "Mert (evpc)", ekranlar = 2, sohbet = sohbet)
 
@@ -41,6 +42,9 @@ class EkranResmi {
     @Test fun ana() = cek("1-ana")
     @Test fun anaAcik() = cek("2-ana-acik", tema = 1)
     @Test fun bos() = cek("3-bos", l = emptyList())
+    @Test fun cokKisi() = cek("3b-cok", l = cok)
+    @Test fun kaydir() = cek("3c-kaydir", l = cok.take(5), tema = 1) { c.onNodeWithContentDescription("Deniz ekranını izle").performTouchInput { down(center); moveBy(androidx.compose.ui.geometry.Offset(-120f, 0f)); moveBy(androidx.compose.ui.geometry.Offset(-200f, 0f)); up() } }
+    @Test fun arama() { for (a in listOf("ISIL", "ışıl", " isil ")) org.junit.Assert.assertEquals(sade("Işıl"), sade(a)); org.junit.Assert.assertEquals("cagri", sade("ÇAĞRI")); org.junit.Assert.assertEquals("ibrahim", sade("İbrahim")) }
     @Test fun numara() = cek("4-numara", sekme = 1)
     @Test fun ayar() = cek("5-ayar", sekme = 2)
     @Test fun ad() = cek("6-ad", takma = "")
