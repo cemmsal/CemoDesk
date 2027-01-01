@@ -349,7 +349,7 @@ impl Drop for Kapat {
 
 async fn oturum(ic: &Arc<Ic>, ep: &Endpoint, hedef: &Hedef, ad: &str, sifre: &str, geri: bool) -> Result<Son> {
     let ((id, oda), numara) = match hedef {
-        Hedef::Numara(c) => (code::lookup(ep, c).await?, c.clone()),
+        Hedef::Numara(c) => { let f = code::lookup(ep, c).await?; ((f.id, f.room), c.clone()) }
         Hedef::Kisi(id) => ((*id, false), String::new()),
         Hedef::Oda(id) => ((*id, true), String::new()),
     };

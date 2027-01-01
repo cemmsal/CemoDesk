@@ -225,7 +225,7 @@ mod tests {
         let me = host.id();
         let (rtx, rrx) = oneshot::channel();
         let c2 = code.clone();
-        tokio::spawn(async move { crate::code::publish(c2, me, false, move || { let _ = rtx.send(()); }).await });
+        tokio::spawn(async move { crate::code::publish(c2, me, false, String::new, move || { let _ = rtx.send(()); }).await });
         rrx.await.unwrap();
         // Saldirgan: IP'si acik, normal bir uc nokta.
         let spy = builder(SecretKey::generate()).bind().await.unwrap();

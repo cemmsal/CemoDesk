@@ -161,6 +161,8 @@ pub mod ikon {
     pub const MIC_OFF: &str = "\u{e02b}";
     pub const HEADSET_MIC: &str = "\u{e311}";
     pub const STAR: &str = "\u{f09a}";
+    pub const SCREEN_RECORD: &str = "\u{f679}";
+    pub const VIDEOCAM_OFF: &str = "\u{e04c}";
     pub const SEARCH: &str = "\u{ef7a}";
 }
 
@@ -404,6 +406,34 @@ pub fn avatar(ui: &mut Ui, name: &str, id: &str, size: f32) {
     ui.painter().circle_filled(r.center(), size / 2.0, c);
     let ch = name.chars().next().map(|c| match c { 'i' => "İ".to_string(), c => c.to_uppercase().to_string() }).unwrap_or("?".into());
     ui.painter().text(r.center(), Align2::CENTER_CENTER, ch, FontId::new(size * 0.45, bold()), Color32::WHITE);
+}
+
+/// Kamera kutusu: goruntu ya da bas harf, altta adi. `mirror`: kendi goruntum aynadaki gibi.
+pub fn cam_box(ui: &mut Ui, size: Vec2, tex: Option<eframe::egui::TextureId>, name: &str, mirror: bool, talking: bool, mic: bool) -> Response {
+    let (r, res) = ui.allocate_exact_size(size, Sense::hover());
+    let p = ui.painter().with_clip_rect(r.expand(3.0).intersect(ui.clip_rect()));
+    p.rect_filled(r, 14.0, Color32::from_rgb(38, 42, 52));
+    match tex {
+        Some(t) => {
+            let (a, b) = if mirror { (1.0, 0.0) } else { (0.0, 1.0) };
+            eframe::egui::Image::new((t, size)).corner_radius(14).uv(Rect::from_min_max(pos2(a, 0.0), pos2(b, 1.0))).paint_at(ui, r);
+        }
+        None => { p.text(r.center() - vec2(0.0, 8.0), Align2::CENTER_CENTER, ikon::VIDEOCAM, FontId::new(26.0, FontFamily::Name("ikon".into())), Color32::from_gray(150)); }
+    }
+    if talking {
+        p.rect_stroke(r, 14.0, Stroke::new(2.5, OK()), eframe::egui::StrokeKind::Inside);
+    }
+    let g = ui.painter().layout(name.into(), FontId::new(12.5, bold()), Color32::WHITE, size.x - 46.0);
+    let h = 20.0;
+    let b = Rect::from_min_size(pos2(r.left() + 7.0, r.bottom() - h - 7.0), vec2(g.rect.width().min(size.x - 46.0) + if mic { 14.0 } else { 32.0 }, h));
+    let p = ui.painter().with_clip_rect(b.intersect(ui.clip_rect()));
+    p.rect_filled(b, 10.0, Color32::from_black_alpha(150));
+    if !mic {
+        p.text(b.left_center() + vec2(7.0, 0.0), Align2::LEFT_CENTER, ikon::MIC_OFF, FontId::new(14.0, FontFamily::Name("ikon".into())), Color32::from_gray(210));
+    }
+    p.galley(pos2(b.left() + if mic { 7.0 } else { 25.0 }, b.center().y - g.rect.height().min(18.0) / 2.0), g, Color32::WHITE);
+    res.widget_info(|| WidgetInfo::labeled(Role::Image, true, format!("{name} kamerası")));
+    res
 }
 
 /// Kucuk sohbet kutusu. Gonderilen yaziyi dondurur.

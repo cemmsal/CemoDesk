@@ -38,6 +38,11 @@ impl Pic {
     /// `out`: tam w * h piksel.
     fn pixels(&self, out: &mut [Color32]) {
         let (w, h) = (self.w, self.h);
+        // Kamera gibi kucuk goruntude is parcacigi acmak, isin kendisinden pahali.
+        if w * h <= 640 * 480 {
+            let (o, y, c) = (out, &self.y[..], &self.c[..]);
+            return hw::fast!(to_rgb(o: &mut [Color32], y: &[u8], c: &[u8], w: usize));
+        }
         let rows = (h / 2).div_ceil(4) * 2;
         std::thread::scope(|s| {
             for ((o, y), c) in out.chunks_mut(rows * w).zip(self.y.chunks(rows * w)).zip(self.c.chunks(rows / 2 * w)) {

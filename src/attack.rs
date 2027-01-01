@@ -102,6 +102,11 @@ fn junk_cannot_break_parsers() {
                     let _ = (clean_name(&s), clean_text(&s), code::parse(&s), code::chosen_password(&s, 6));
                     crate::hw::nal_kinds(&raw);
                     crate::rec::header(&raw);
+                    // Kamera: cozucuye gitmeden once denetlenir. Ust bilgisi bozulmus gercek kareye benzeyenler.
+                    crate::cam::fair(&raw);
+                    let mut c = vec![0, 0, 0, 1, 0x67, 66, 0xc0, 30];
+                    c.extend_from_slice(&raw[..raw.len().min(40)]);
+                    crate::cam::fair(&c);
                     assert!(crate::release::open(&raw, &key.public()).is_err());
                     // Sira numaralari bilerek uclarda ve sicramali.
                     let n = match d.to(4) { 0 => u32::MAX - d.to(20) as u32, 1 => d.to(20) as u32, 2 => d.next() as u32, _ => 1000 + d.to(30) as u32 };
@@ -422,10 +427,10 @@ async fn hostile_member() {
     tokio::spawn(room::run(h.clone(), room.clone()));
     until("oda hazir", 25, || room.ready.load(SeqCst)).await;
     let bad = bind(SecretKey::generate()).await.unwrap();
-    let (id, is_room) = code::lookup(&bad, &room.code).await.unwrap();
+    let code::Found { id, room: is_room, .. } = code::lookup(&bad, &room.code()).await.unwrap();
     assert!(is_room);
     // Onay beklerken iceri goruntu sizmaz, "geri dondum" demek kapiyi acmaz.
-    let (c2, b2) = (room.code.clone(), bad.clone());
+    let (c2, b2) = (room.code(), bad.clone());
     let wait = tokio::spawn(async move { raw(&b2, id, true, hello(&c2, "", true)).await });
     until("kapida bekliyor", 15, || room.waiting().len() == 1).await;
     sleep(Duration::from_secs(2)).await;
@@ -438,7 +443,7 @@ async fn hostile_member() {
     // Ikinci, duzgun uye.
     let (g, ge) = (Arc::new(Shared::default()), bind(SecretKey::generate()).await.unwrap());
     g.lock().my_name = "Ali".into();
-    tokio::spawn(view(g.clone(), ge.clone(), Target::Code(room.code.clone()), String::new()));
+    tokio::spawn(view(g.clone(), ge.clone(), Target::Code(room.code()), String::new()));
     until("Ali kapida", 20, || !room.waiting().is_empty()).await;
     room.answer(ge.id(), true);
     until("Ali izliyor", 30, || g.frames.load(SeqCst) > 0).await;
@@ -468,6 +473,27 @@ async fn hostile_member() {
     }
     // Mikrofonu kapaliyken ses, MARK'siz ve asiri buyuk paketler.
     for n in 0..500u32 { let mut b = vec![7u8; 5 + n as usize]; b[3] = (n % 2 * 0x80) as u8; let _ = l.conn.send_datagram(b.into()); }
+    // Kamera: once kapaliyken, sonra acip bozuk, dev ve cok sik kare yollar; yer bitene kadar akis acar.
+    let tag = room.members().iter().find(|m| m.id == bad.id()).unwrap().tag;
+    let eye = g.lock().view.as_ref().unwrap().cam.clone().unwrap();
+    let see = |t: u8| eye.face(t).is_some() || room.cam().unwrap().face(t).is_some();
+    let (mut c, _) = timeout(Duration::from_secs(5), l.conn.open_bi()).await.unwrap().unwrap();
+    let mut e = crate::codec::Enc::new(250_000, 15.0, true).unwrap();
+    let good = e.encode(&crate::cam::painted(0, 0), crate::cam::W, crate::cam::H).unwrap();
+    for t in [0, tag, 77] { send_cam(&mut c, t, &good).await.unwrap(); }
+    sleep(Duration::from_secs(1)).await;
+    assert!(!see(tag) && !see(0) && !see(77), "kapali kamera gorundu");
+    send(&mut l.tx, &ToHost::Cam { on: true, see: true, nth: 0 }).await.unwrap();
+    until("kamerasi acik sayildi", 5, || room.cams_on() == 1).await;
+    for n in 0..400u32 {
+        let d = if n % 3 == 0 { good.clone() } else { [&[0u8, 0, 1, 0x67, n as u8], &vec![n as u8; (n * 97 % 40_000) as usize][..], &[0, 0, 1, 0x65, 9]].concat() };
+        if timeout(Duration::from_secs(5), send_cam(&mut c, 0, &d)).await.is_err() { break }
+    }
+    assert!(!see(0) && !see(77), "baskasinin yerine gorundu");
+    let _ = c.write_all(&u32::MAX.to_le_bytes()).await; // dev boy bildirimi
+    for _ in 0..40 { if let Ok(Ok((mut s, _))) = timeout(Duration::from_millis(300), l.conn.open_bi()).await { let _ = s.write_all(&[1, 0, 0, 0, 1]).await; } }
+    for n in 0..200 { send(&mut l.tx, &ToHost::Cam { on: n % 2 == 0, see: n % 3 == 0, nth: n as u8 }).await.unwrap(); }
+    until("kamerasi kapali", 8, || room.cams_on() == 0 && !see(tag)).await;
     sleep(Duration::from_secs(2)).await;
     assert!(room.presenter().is_none() && g.lock().view.as_ref().unwrap().room.as_ref().unwrap().by.is_none(), "izinsiz ekran gosterdi");
     assert_eq!(crate::input::INJECTED.load(SeqCst), before);
@@ -482,7 +508,7 @@ async fn hostile_member() {
     room.kick(bad.id());
     until("atildi", 10, || room.members().len() == 1).await;
     for resume in [true, false] {
-        let r = timeout(Duration::from_secs(20), raw(&bad, id, true, hello(&room.code, "", resume))).await;
+        let r = timeout(Duration::from_secs(20), raw(&bad, id, true, hello(&room.code(), "", resume))).await;
         assert!(matches!(r, Ok(Err(_))), "atilan kisi geri girdi ya da kapida bekliyor");
     }
     assert!(room.waiting().is_empty());

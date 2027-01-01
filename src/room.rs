@@ -4,7 +4,7 @@
 //! Oda kendi gecici kimligiyle acilir; kapaninca numara, kimlik ve uyeler silinir, kimse kisilere eklenmez.
 //! Ekran bir kez yakalanir ve bir kez sikistirilir; ayni paket herkese gider. Interneti yetismeyen uye
 //! ikinci, kucuk goruntuye gecer ki digerleri yavaslamasin.
-use crate::{capture, code, codec::{self, AnyEnc, Enc}, hw::nal_kinds, net::*, perm::{Mode, Perm, Rec}, proto::*, rate::Rate, voice::{self, Voice}};
+use crate::{cam::{self, Camera}, capture, code, codec::{self, AnyEnc, Enc}, hw::nal_kinds, net::*, perm::{Mode, Perm, Rec}, proto::*, rate::Rate, voice::{self, Voice}};
 use anyhow::{Result, anyhow, bail};
 use iroh::{Endpoint, EndpointId, SecretKey, endpoint::{Connection, RecvStream, SendStream}};
 use std::{
@@ -103,11 +103,30 @@ pub struct Member {
     /// Sesli konusmadaki sayisi ve mikrofonu.
     pub tag: u8,
     pub mic: AtomicBool,
+    /// Kamerasi acik mi, digerlerinin kameralarini goruyor mu?
+    pub cam: AtomicBool,
+    sees: AtomicBool,
+    /// Her acip kapatmada artar.
+    cam_turn: AtomicU32,
+    cam_gen: AtomicU8,
+    /// Giden kamera kareleri: (kimin, kare). Dolarsa o kamera, tam kare gelene kadar atlanir.
+    cams: mpsc::Sender<(u8, u32, Arc<Vec<u8>>)>,
+    cam_ok: Mutex<HashSet<u8>>,
     tx: mpsc::Sender<Packet>,
     back: Back,
 }
 
 impl Member {
+    /// true: durum degisti.
+    fn set_cam(&self, on: bool) -> bool {
+        let changed = self.cam.swap(on, SeqCst) != on;
+        if changed {
+            // Sayi butun uyelerde ortaktir: kopup donen kisi eski karelerle karismaz.
+            static NEXT: AtomicU32 = AtomicU32::new(1);
+            self.cam_turn.store(NEXT.fetch_add(1, SeqCst), SeqCst);
+        }
+        changed
+    }
     fn out(&self) -> u32 {
         self.queued.load(SeqCst) + self.seq.load(SeqCst).saturating_sub(self.flow.acked())
     }
@@ -205,7 +224,8 @@ struct Stage {
 struct Asking { n: u32, conn: usize, id: EndpointId, name: String, since: Instant }
 
 pub struct Room {
-    pub code: String,
+    /// Acilirken baskasinda cikarsa degisir.
+    code: Mutex<String>,
     pub ready: AtomicBool,
     pub locked: AtomicBool,
     pub sound: AtomicBool,
@@ -243,6 +263,10 @@ pub struct Room {
     tags: Mutex<HashMap<EndpointId, u8>>,
     /// Oda sahibinin konusmasini kapattigi kisiler.
     gagged: Mutex<HashSet<EndpointId>>,
+    /// Kamerasini kapattigi kisiler.
+    no_cam: Mutex<HashSet<EndpointId>>,
+    cam_gate: Mutex<()>,
+    cam: std::sync::OnceLock<Arc<Camera>>,
     /// Bu odada kisiye verilen ya da geri alinan kayit izni; kopup donunce de gecerlidir.
     recs: Mutex<HashMap<EndpointId, bool>>,
     /// Yetki okuma + uygulama butundur: iceri giren kisi, o anda geri alinan izni tasimasin. Diger kilitlerden once alinir.
@@ -278,12 +302,15 @@ pub struct Room {
 impl Room {
     fn new() -> Self {
         Self {
-            code: code::new_code(), ready: false.into(), locked: false.into(), sound: false.into(), screen: capture::monitors().first().map_or(0, |m| m.id).into(), quality: 0.into(), bps: 0.into(),
+            code: code::new_code().into(), ready: false.into(), locked: false.into(), sound: false.into(), screen: capture::monitors().first().map_or(0, |m| m.id).into(), quality: 0.into(), bps: 0.into(),
             load: (false.into(), 0.into(), 0.into()), members: Default::default(), banned: Default::default(), grace: Default::default(), names: Default::default(), denied: Default::default(), waiting: Default::default(), ring: Default::default(),
-            ends: Mutex::new(Instant::now() + mins(LIFE)), over: false.into(), shut: false.into(), rec_all: false.into(), rec_asks: Default::default(), home: Default::default(), rec_quiet: Default::default(), voice: Default::default(), tags: Default::default(), gagged: Default::default(), recs: Default::default(), perm_gate: Default::default(), expired: false.into(), veil: 0.into(), epoch: 0.into(), chat: Default::default(), stop: false.into(),
+            ends: Mutex::new(Instant::now() + mins(LIFE)), over: false.into(), shut: false.into(), rec_all: false.into(), rec_asks: Default::default(), home: Default::default(), rec_quiet: Default::default(), voice: Default::default(), tags: Default::default(), gagged: Default::default(), no_cam: Default::default(), cam_gate: Default::default(), cam: Default::default(), recs: Default::default(), perm_gate: Default::default(), expired: false.into(), veil: 0.into(), epoch: 0.into(), chat: Default::default(), stop: false.into(),
             stage: Default::default(), points: true.into(), marks: Default::default(), asking: Default::default(), quiet: Default::default(), solo: false, cap: u32::MAX.into(),
             closed: Default::default(), strip: Default::default(), label: Default::default(),
         }
+    }
+    pub fn code(&self) -> String {
+        guard(&self.code).clone()
     }
     pub fn members(&self) -> Vec<Arc<Member>> {
         guard(&self.members).clone()
@@ -478,7 +505,7 @@ impl Room {
     /// Oda sahibinin gunlugune yazar (bkz. history.rs).
     fn note(&self, who: &str, id: EndpointId, what: &str) {
         if let Some(sh) = self.home.get().and_then(|h| h.upgrade()) {
-            sh.note(who, &id.to_z32(), format!("Oda {}: {what}", code::pretty(&self.code)));
+            sh.note(who, &id.to_z32(), format!("Oda {}: {what}", code::pretty(&self.code())));
         }
     }
     pub fn voice(&self) -> Option<&Arc<Voice>> {
@@ -506,6 +533,76 @@ impl Room {
         }
         for m in self.members().iter().filter(|m| m.mic.swap(false, SeqCst)) {
             m.back.send(ToViewer::MicOff { by: "Oda".into() });
+        }
+        if let Some(c) = self.cam() {
+            c.set(false);
+        }
+        for m in self.members().iter().filter(|m| m.set_cam(false)) {
+            m.back.send(ToViewer::CamOff(2));
+        }
+    }
+    /// Ekrandaki kamera kutulari icin.
+    pub fn faces(&self) -> Vec<(u8, String, u8)> {
+        self.voices()
+    }
+    pub fn cam(&self) -> Option<&Arc<Camera>> {
+        self.cam.get()
+    }
+    pub fn cam_barred(&self, id: EndpointId) -> bool {
+        guard(&self.no_cam).contains(&id)
+    }
+    /// Kisinin kamerasini herkes icin kapatir / yeniden izin verir. Kamerasini yalnizca kendisi acar.
+    pub fn bar_cam(&self, m: &Member, on: bool) {
+        let changed = { let mut g = guard(&self.no_cam); if on { g.insert(m.id) } else { g.remove(&m.id) } };
+        if on && changed {
+            m.set_cam(false);
+            m.back.send(ToViewer::CamOff(0));
+        }
+        if changed {
+            self.note(&m.name, m.id, if on { "kamerasını kapattın" } else { "yeniden kamera açmasına izin verdin" });
+        }
+    }
+    /// Acik kamera sayisi.
+    pub fn cams_on(&self) -> usize {
+        self.cam().is_some_and(|c| c.on()) as usize + self.members().iter().filter(|m| m.cam.load(SeqCst)).count()
+    }
+    /// Kamera acik ve hala ayni acilis mi? None: kapali.
+    fn cam_turn(&self, tag: u8) -> Option<u32> {
+        if !self.open_talk() {
+            return None;
+        }
+        if tag == 0 {
+            return self.cam().filter(|c| c.on()).map(|c| c.turn());
+        }
+        self.members().iter().find(|m| m.tag == tag && m.cam.load(SeqCst)).map(|m| m.cam_turn.load(SeqCst))
+    }
+    /// Oda sahibinin kamerasi da ayni sinira uyar. false: yer yok.
+    pub fn open_cam(&self) -> bool {
+        let _gate = guard(&self.cam_gate);
+        let Some(c) = self.cam().filter(|c| c.on() || self.cams_on() < cam::MAX_ON && self.open_talk()) else { return false };
+        c.set(true);
+        true
+    }
+    /// Evdeki yukleme hizi sinirli: cok kisi ve cok kamerada her biri biraz kuculur, ekran yayini etkilenmez.
+    fn cam_bps(&self) -> u32 {
+        let see = self.members().iter().filter(|m| m.caps & CAP_CAM != 0 && m.sees.load(SeqCst)).count();
+        (5_000_000 / (self.cams_on() * see).max(1) as u32).clamp(codec::MIN_BPS, cam::BPS)
+    }
+    /// Kamera karesini sahibi disindaki herkese yollar.
+    fn cam_spread(&self, tag: u8, turn: u32, data: Vec<u8>, key: bool) {
+        if self.cam_turn(tag) != Some(turn) {
+            return;
+        }
+        let data = Arc::new(data);
+        for m in self.members().iter().filter(|m| m.tag != tag && m.caps & CAP_CAM != 0 && m.sees.load(SeqCst)) {
+            let mut ok = guard(&m.cam_ok);
+            // Interneti yavas olana yalnizca tam kareler: iki saniyede bir fotograf gibi, ekran yayinina yer kalir.
+            let slow = m.low.load(SeqCst);
+            if !key && (slow || !ok.contains(&tag)) {
+                ok.remove(&tag);
+                continue;
+            }
+            if m.cams.try_send((tag, turn, data.clone())).is_ok() { ok.insert(tag); } else { ok.remove(&tag); }
         }
     }
     /// Konusma su an dagitilabilir mi?
@@ -542,9 +639,11 @@ impl Room {
     }
     /// Sesli konusma listesi: yalnizca konusmayi bilen surumler.
     fn voices(&self) -> Vec<(u8, String, u8)> {
-        let me = self.voice.get().map(|(v, n)| (0, n.clone(), if v.mic() { MIC_ON } else { 0 }));
+        let cam = self.cam().is_some_and(|c| c.on());
+        let me = self.voice.get().map(|(v, n)| (0, n.clone(), if v.mic() { MIC_ON } else { 0 } | if cam { CAM_ON } else { 0 }));
         me.into_iter().chain(self.members().iter().filter(|m| m.caps & CAP_VOICE != 0)
-            .map(|m| (m.tag, m.name.clone(), if m.mic.load(SeqCst) { MIC_ON } else { 0 } | if self.gagged(m.id) { MIC_GAG } else { 0 }))).collect()
+            .map(|m| (m.tag, m.name.clone(), if m.mic.load(SeqCst) { MIC_ON } else { 0 } | if self.gagged(m.id) { MIC_GAG } else { 0 }
+                | if m.cam.load(SeqCst) { CAM_ON } else { 0 } | if self.cam_barred(m.id) { CAM_GAG } else { 0 }))).collect()
     }
     /// Konusma paketini konusan disindaki herkese yollar. `d`: [sira | MARK][Opus]
     fn spread(&self, tag: u8, d: &[u8]) {
@@ -770,7 +869,7 @@ impl Room {
             Err("Bu odadan çıkarıldın.")
         } else if back || approved {
             if all.iter().filter(|m| m.id != id).count() >= MAX_MEMBERS { Err("Oda dolu.") } else { Ok(back) }
-        } else if code != self.code {
+        } else if code != self.code() {
             Err(if resume { "Odadan ayrılmıştın. Numarayla yeniden gir." } else { "Oda numarası yanlış." })
         } else if self.locked.load(SeqCst) {
             Err("Oda kilitli, yeni kimse alınmıyor.")
@@ -957,6 +1056,16 @@ pub async fn run(sh: Arc<Shared>, room: Arc<Room>) {
         move |p| if let Some(r) = r.upgrade() { r.spread(0, &p) }
     }), clean_name(&sh.lock().my_name)));
     let _quiet = room.voice().cloned().map(Closing);
+    let _ = room.cam.set(Camera::new({
+        let r = Arc::downgrade(&room);
+        move |o| {
+            if let (cam::Out::Frame(d, key, turn), Some(r)) = (o, r.upgrade()) {
+                r.cam_spread(0, turn, d, key);
+            }
+            true
+        }
+    }, { let sh = Arc::downgrade(&sh); move || if let Some(s) = sh.upgrade() { s.repaint() } }));
+    let _cam = room.cam().cloned().map(cam::Closing);
     let mut note = None;
     // Kapidakiler yalnizca ortak sunucudan gorur; onaylanan dogrudan hatta gecer (bkz. fast.rs).
     let made = async {
@@ -994,6 +1103,10 @@ pub async fn run(sh: Arc<Shared>, room: Arc<Room>) {
                 loop {
                     if room.tick() {
                         return;
+                    }
+                    if let Some(c) = room.cam() {
+                        c.keep(&room.members().iter().filter(|m| m.cam.load(SeqCst)).map(|m| m.tag).collect::<Vec<_>>());
+                        c.rate(room.cam_bps());
                     }
                     if room.stuck() {
                         room.say("", "Görüntü açılamadı, gösterim bitirildi");
@@ -1052,7 +1165,12 @@ async fn serve(sh: &Arc<Shared>, room: &Arc<Room>, ep: &Endpoint, fast: &Arc<cra
                 room.ready.store(true, SeqCst);
                 sh.repaint();
             };
-            let _ = code::publish(room.code.clone(), ep.id(), true, ready).await;
+            let code = room.code();
+            if code::taken(&code, ep.id()).await {
+                *guard(&room.code) = code::new_code();
+                continue;
+            }
+            let _ = code::publish(code, ep.id(), true, || sh.lock().my_name.clone(), ready).await;
             room.ready.store(false, SeqCst);
             tokio::time::sleep(Duration::from_secs(5)).await;
         }
@@ -1126,6 +1244,7 @@ async fn member(sh: &Arc<Shared>, room: &Arc<Room>, come: Come, slot: tokio::syn
     let mut snd = room.sound.load(SeqCst);
     let (ftx, mut frx) = mpsc::channel::<Packet>(HARD as usize);
     let (order, mut orders) = mpsc::channel::<ToViewer>(256);
+    let (cams, mut cam_rx) = mpsc::channel(24);
     let perm_now = || sh.lock().known.get(&id.to_z32()).map(|k| k.perm);
     let tag = room.tag(id);
     // Yetki okunmasi ile listeye girme arasinda izin degisemez; sonrasini `set_perms` uygular.
@@ -1133,7 +1252,7 @@ async fn member(sh: &Arc<Shared>, room: &Arc<Room>, come: Come, slot: tokio::syn
     let (perm, never) = { let p = perm_now(); (p, p.is_some_and(|p| p.record == Rec::Never)) };
     let barred = perm.is_some_and(|p| p.mode == Mode::Block);
     let me = Member {
-        rec: (!never && guard(&room.recs).get(&id).copied().unwrap_or(perm.is_some_and(|p| p.record == Rec::Allow))).into(), no_rec: never.into(), caps, tag, mic: false.into(), since: Instant::now(),
+        rec: (!never && guard(&room.recs).get(&id).copied().unwrap_or(perm.is_some_and(|p| p.record == Rec::Allow))).into(), no_rec: never.into(), caps, tag, mic: false.into(), cam: false.into(), cam_turn: 0.into(), cam_gen: 0.into(), sees: false.into(), cams, cam_ok: Default::default(), since: Instant::now(),
         name, id, conn: conn.clone(), low: false.into(), fit: Mutex::new(Fit::new()), rate: Mutex::new(Rate::new(Instant::now())),
         flow: Flow::default(), seq: 0.into(), queued: 0.into(), need: true.into(), hears: false.into(), tx: ftx, back: Back { tx: order, conn: conn.clone() },
     };
@@ -1163,7 +1282,7 @@ async fn member(sh: &Arc<Shared>, room: &Arc<Room>, come: Come, slot: tokio::syn
     // Kayit iznini yalnizca `status` soyler: siraya girmis eski bir "evet" geri alinmis izni acamaz.
     let tell_rec = AtomicBool::new(false);
     let status = async {
-        let (mut cur, mut info, mut load, mut turn, mut rec, mut talk) = (None, None, Cost::default(), 0u32, false, vec![]);
+        let (mut cur, mut info, mut load, mut turn, mut rec, mut talk, mut kbps) = (None, None, Cost::default(), 0u32, false, vec![], (cam::BPS / 1000) as u16);
         loop {
             // Gosteren baskasiysa kayit izni gecmez: o izin vermedi.
             let other = room.presenter().is_some();
@@ -1179,7 +1298,10 @@ async fn member(sh: &Arc<Shared>, room: &Arc<Room>, come: Come, slot: tokio::syn
                 send(&mut tx, &ToViewer::RecordNo).await?;
             }
             if caps & CAP_VOICE != 0 && turn % 5 == 0 {
-                let now = room.voices();
+                let mut now = room.voices();
+                if caps & CAP_CAM == 0 {
+                    now.iter_mut().for_each(|l| l.2 &= MIC_ON | MIC_GAG);
+                }
                 if now != talk {
                     talk = now;
                     send(&mut tx, &ToViewer::Voices { you: me.tag, list: talk.clone() }).await?;
@@ -1214,6 +1336,11 @@ async fn member(sh: &Arc<Shared>, room: &Arc<Room>, come: Come, slot: tokio::syn
                 }
                 let f = |a: &AtomicU32| a.load(SeqCst).min(9999) as u16;
                 let l = Cost { hw: room.load.0.load(SeqCst), enc: f(&room.load.1), cap: f(&room.load.2), trip: me.flow.delay().min(9999) as u16 };
+                let k = (room.cam_bps() / 1000) as u16;
+                if turn % 30 == 0 && me.cam.load(SeqCst) && k != kbps {
+                    kbps = k;
+                    send(&mut tx, &ToViewer::CamRate(k)).await?;
+                }
                 if turn % 30 == 0 && l != load {
                     load = l;
                     send(&mut tx, &ToViewer::Load(l)).await?;
@@ -1304,6 +1431,40 @@ async fn member(sh: &Arc<Shared>, room: &Arc<Room>, come: Come, slot: tokio::syn
                     }
                     sh.repaint();
                 }
+                ToHost::Cam { .. } if caps & CAP_CAM == 0 => {}
+                ToHost::Cam { on, see, nth } => {
+                    if me.sees.swap(see, SeqCst) != see {
+                        guard(&me.cam_ok).clear();
+                    }
+                    if on == me.cam.load(SeqCst) && (!on || nth == me.cam_gen.load(SeqCst)) {
+                        continue;
+                    }
+                    me.set_cam(false); // kapatip acmis: bastan
+                    me.cam_gen.store(nth, SeqCst);
+                    let mut why = None;
+                    if on {
+                        // Yer sayimi ile acma butundur: iki kisi ayni anda son yere giremez.
+                        let _gate = guard(&room.cam_gate);
+                        why = if room.cam_barred(id) { Some(0) } else if !room.open_talk() { Some(2) } else if room.cams_on() >= cam::MAX_ON { Some(1) } else { None };
+                        me.set_cam(why.is_none());
+                        // Tam bu sirada yasaklanmis ya da sure dolmus olabilir; son soz onlarindir.
+                        if why.is_none() && (room.cam_barred(id) || !room.open_talk()) {
+                            me.set_cam(false);
+                            why = Some(2);
+                        }
+                    } else {
+                        me.set_cam(false);
+                    }
+                    if pace.ok() {
+                        if why.is_none() {
+                            room.note(&me.name, id, if on { "kamerasını açtı" } else { "kamerasını kapattı" });
+                        }
+                    }
+                    if let Some(w) = why {
+                        me.back.send(ToViewer::CamOff(w));
+                    }
+                    sh.repaint();
+                }
                 ToHost::Hush(tag) => if pace.ok() {
                     room.hush(&me, tag);
                     sh.repaint();
@@ -1374,7 +1535,53 @@ async fn member(sh: &Arc<Shared>, room: &Arc<Room>, come: Come, slot: tokio::syn
         #[allow(unreachable_code)]
         Ok::<_, anyhow::Error>(())
     };
-    tokio::select! { r = video => r, r = status => r, r = reader => r, r = ears => r, r = stage_in => r, _ = conn.closed() => Ok(()) }
+    // Digerlerinin kameralari: ekran yayinindan sonra gelir. Kapatilanin siradaki kareleri gonderilmez.
+    let cam_out = async {
+        let mut to = None;
+        while let Some((tag, turn, d)) = cam_rx.recv().await {
+            let live = || me.sees.load(SeqCst) && room.cam_turn(tag) == Some(turn);
+            if !live() {
+                guard(&me.cam_ok).remove(&tag);
+            } else if !push_cam(&mut to, conn, tag, &d, live).await {
+                // Akis bastan acilacak: herkes tam kareden baslar.
+                let mut ok = guard(&me.cam_ok);
+                while cam_rx.try_recv().is_ok() {}
+                ok.clear();
+            }
+        }
+        std::future::pending::<Result<()>>().await
+    };
+    // Onun kamerasi. Izinsiz, cok sik ya da cok buyuk kareler dagitilmaz.
+    let cam_in = async {
+        if caps & CAP_CAM == 0 {
+            return std::future::pending::<Result<()>>().await;
+        }
+        let (mut pace, mut left, mut at) = (Pace::cam(), 200_000.0f32, Instant::now());
+        loop {
+            let (_, mut s) = conn.accept_bi().await?;
+            let mut whole = None;
+            if let Some(c) = room.cam() {
+                c.restart(me.tag);
+            }
+            while let Ok((nth, d)) = recv_cam(&mut s).await {
+                left = (left + at.elapsed().as_secs_f32() * 70_000.0).min(200_000.0);
+                at = Instant::now();
+                let key = nal_kinds(&d).0;
+                let turn = room.cam_turn(me.tag).filter(|_| nth == me.cam_gen.load(SeqCst));
+                if turn.is_none() || !pace.ok() || d.len() as f32 > left || whole != turn && !key || !cam::fair(&d) {
+                    whole = None; // aradan kare eksildi, sonrakiler cozulemez
+                    continue;
+                }
+                whole = turn;
+                left -= d.len() as f32;
+                if let Some(c) = room.cam() {
+                    c.seen(me.tag, d.clone());
+                }
+                room.cam_spread(me.tag, turn.unwrap_or(0), d, key);
+            }
+        }
+    };
+    tokio::select! { r = video => r, r = status => r, r = reader => r, r = ears => r, r = stage_in => r, r = cam_out => r, r = cam_in => r, _ = conn.closed() => Ok(()) }
 }
 
 /// Uyelerin hizina bakar, yetismeyeni kucuk goruntuye alir. Ortak hiz icin carpan doner.
@@ -1447,7 +1654,7 @@ impl Present {
             let (tx, rx) = mpsc::channel(HARD as usize);
             let m = Member {
                 name: String::new(), id: conn.remote_id(), conn: conn.clone(), low: low.into(), fit: Mutex::new(Fit::new()), rate: Mutex::new(Rate::new(Instant::now())),
-                flow: Flow::default(), seq: 0.into(), queued: 0.into(), need: true.into(), hears: false.into(), rec: false.into(), no_rec: true.into(), caps: 0, tag: 0, mic: false.into(), since: Instant::now(), tx, back: Back { tx: mpsc::channel(1).0, conn: conn.clone() },
+                flow: Flow::default(), seq: 0.into(), queued: 0.into(), need: true.into(), hears: false.into(), rec: false.into(), no_rec: true.into(), caps: 0, tag: 0, mic: false.into(), cam: false.into(), cam_turn: 0.into(), cam_gen: 0.into(), sees: false.into(), cams: mpsc::channel(1).0, cam_ok: Default::default(), since: Instant::now(), tx, back: Back { tx: mpsc::channel(1).0, conn: conn.clone() },
             };
             (Arc::new(m), rx)
         };
@@ -1867,7 +2074,7 @@ mod tests {
     /// Kareleri `lag` bekleyerek onaylayan uye: yavas internet gibi.
     async fn slow_guest(code: String, lag: Duration) {
         let ep = bind(SecretKey::generate()).await.unwrap();
-        let (id, room) = code::lookup(&ep, &code).await.unwrap();
+        let code::Found { id, room, .. } = code::lookup(&ep, &code).await.unwrap();
         assert!(room);
         let h = crate::fast::Hello { name: "Yavas".into(), code, password: String::new(), resume: false };
         let crate::fast::Line { conn: c, mut tx, mut rx, ep: _ep } = crate::fast::knock(&ep, id, ROOM_ALPN, h, false, || {}).await.unwrap().unwrap();
@@ -1899,7 +2106,7 @@ mod tests {
         let run = tokio::spawn(run(h.clone(), room.clone()));
         until("oda hazir", 25, || room.ready.load(SeqCst)).await;
         doorman(&room);
-        let code = room.code.clone();
+        let code = room.code();
         let mut guests = vec![];
         for n in ["Ali", "Banu", "Can"] {
             let (sh, ep) = peer(n).await;
@@ -1954,7 +2161,7 @@ mod tests {
         let task = tokio::spawn(run(h.clone(), room.clone()));
         until("oda hazir", 25, || room.ready.load(SeqCst)).await;
         let (g, ep) = peer("ev").await; // oda sahibiyle ayni isim
-        let enter = || tokio::spawn(view(g.clone(), ep.clone(), Target::Code(room.code.clone()), String::new()));
+        let enter = || tokio::spawn(view(g.clone(), ep.clone(), Target::Code(room.code()), String::new()));
         let asks = || room.waiting().len() == 1;
         let sees = || g.lock().view.is_some();
 
@@ -2048,7 +2255,7 @@ mod tests {
         until("oda hazir", 25, || room.ready.load(SeqCst)).await;
         doorman(&room);
         let (g, ep) = peer("Ali").await;
-        let t = tokio::spawn(view(g.clone(), ep.clone(), Target::Code(room.code.clone()), String::new()));
+        let t = tokio::spawn(view(g.clone(), ep.clone(), Target::Code(room.code()), String::new()));
         until("goruyor", 30, || g.frames.load(SeqCst) > 0).await;
         let state = || { let s = g.lock(); let v = s.view.as_ref().unwrap(); (v.record, v.asked, v.room.as_ref().unwrap().left, v.room.as_ref().unwrap().hidden) };
         let id = ep.id();
@@ -2078,7 +2285,7 @@ mod tests {
 
         // Ekranini baskasi gosterirken oda sahibinin izni gecmez.
         let (b, be) = peer("Banu").await;
-        tokio::spawn(view(b.clone(), be.clone(), Target::Code(room.code.clone()), String::new()));
+        tokio::spawn(view(b.clone(), be.clone(), Target::Code(room.code()), String::new()));
         until("Banu goruyor", 30, || b.frames.load(SeqCst) > 0).await;
         g.reel_start();
         assert!(g.reel.on());
@@ -2125,6 +2332,98 @@ mod tests {
         assert!(h.lock().room.is_none() && g.lock().view_msg.as_deref() == Some("Odanın süresi doldu."));
     }
 
+    /// Gercek baglantiyla kameralar: kapali baslar, herkese gider, kapatilan aninda durur, yavas olana fotograf gider.
+    /// Gercek kamera acilmaz, cizilmis kareler yollanir.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn room_cameras() {
+        crate::dpi_aware();
+        let (h, _he) = peer("Ev").await;
+        let room = open(&h).unwrap();
+        let task = tokio::spawn(run(h.clone(), room.clone()));
+        until("oda hazir", 25, || room.ready.load(SeqCst)).await;
+        doorman(&room);
+        let (a, ae) = peer("Ali").await;
+        let (b, be) = peer("Banu").await;
+        for (s, e) in [(&a, &ae), (&b, &be)] {
+            tokio::spawn(view(s.clone(), e.clone(), Target::Code(room.code()), String::new()));
+        }
+        let list = |s: &Arc<Shared>| s.lock().view.as_ref().and_then(|v| v.room.as_ref().map(|r| (r.you, r.voices.clone()))).unwrap_or_default();
+        until("liste", 30, || list(&a).1.len() == 3 && list(&b).1.len() == 3).await;
+        let cam = |s: &Arc<Shared>| s.lock().view.as_ref().unwrap().cam.clone().unwrap();
+        let (ca, cb, ch) = (cam(&a), cam(&b), room.cam().unwrap().clone());
+        let (ta, tb) = (list(&a).0, list(&b).0);
+        let bits = |s: &Arc<Shared>, t: u8| list(s).1.iter().find(|l| l.0 == t).map_or(0, |l| l.2);
+        let m = |t: u8| room.members().into_iter().find(|m| m.tag == t).unwrap();
+        assert!(!ca.on() && !cb.on() && !ch.on() && room.cams_on() == 0);
+        // Ali acar: Banu ve oda sahibi gorur, kendine donmez.
+        ca.set(true);
+        cam::act(&ca, 0);
+        until("Banu Ali'yi goruyor", 8, || cb.face(ta).is_some()).await;
+        until("oda sahibi Ali'yi goruyor", 8, || ch.face(ta).is_some()).await;
+        assert!(ca.face(ta).is_none() && bits(&b, ta) & CAM_ON != 0);
+        let n = async |c: &Arc<Camera>, t: u8| { let (mut k, mut last, at) = (0, 0, Instant::now()); while at.elapsed().as_millis() < 3000 { if let Some(s) = c.face(t) && s.n != last { (k, last) = (k + 1, s.n); } tokio::time::sleep(Duration::from_millis(4)).await; } k as f32 / 3.0 };
+        let fps = n(&cb, ta).await;
+        println!("Banu'da Ali: {fps:.1} kare/sn");
+        assert!(fps > 8.0);
+        // Oda sahibi de acar; ekran yayini surer.
+        ch.set(true);
+        cam::act(&ch, 2);
+        until("uyeler oda sahibini goruyor", 8, || ca.face(0).is_some() && cb.face(0).is_some()).await;
+        let f = b.frames.load(SeqCst);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        println!("bir saniyede kendiliginden {} ekran karesi", b.frames.load(SeqCst) - f);
+        // Ekranda hicbir sey degismiyorsa kare gitmez; yayinin surdugu istenen tam kareyle anlasilir.
+        let f = b.frames.load(SeqCst);
+        b.lock().view.as_ref().unwrap().tx.send(ToHost::Refresh).unwrap();
+        until("ekran yayini suruyor", 5, || b.frames.load(SeqCst) > f).await;
+        // Banu gizler: ona hic gonderilmez, yeniden acinca gelir.
+        cb.set_see(false);
+        until("gizleme ulasti", 5, || !m(tb).sees.load(SeqCst)).await;
+        assert!(cb.face(ta).is_none() && !guard(&m(tb).cam_ok).contains(&ta));
+        cb.set_see(true);
+        until("yeniden goruyor", 8, || cb.face(ta).is_some() && cb.face(0).is_some()).await;
+        // Yavas internet: yalnizca tam kareler.
+        m(tb).low.store(true, SeqCst);
+        let slow = n(&cb, ta).await;
+        println!("yavas uyede: {slow:.1} kare/sn");
+        // Oda sahibi kapatir: goruntu hemen kalkar, yeniden acamaz; izin gelince acar.
+        room.bar_cam(&m(ta), true);
+        until("Ali'nin kamerasi kapandi", 5, || !ca.on() && cb.face(ta).is_none() && ch.face(ta).is_none()).await;
+        ca.set(true);
+        cam::act(&ca, 0);
+        until("yasakliyken acilmadi", 5, || !ca.on()).await;
+        assert!(bits(&b, ta) & CAM_ON == 0 && bits(&b, ta) & CAM_GAG != 0 && cb.face(ta).is_none());
+        room.bar_cam(&m(ta), false);
+        until("izin geri geldi", 5, || bits(&a, ta) & CAM_GAG == 0).await;
+        ca.set(true);
+        cam::act(&ca, 0);
+        until("yeniden acti", 8, || cb.face(ta).is_some()).await;
+        // Hizli kapat-ac: yeni acilis sayilir, goruntu yine gelir.
+        let old = m(ta).cam_turn.load(SeqCst);
+        for _ in 0..5 { ca.set(false); ca.set(true); }
+        cam::act(&ca, 0);
+        until("yeni acilis", 5, || m(ta).cam.load(SeqCst) && m(ta).cam_turn.load(SeqCst) != old && m(ta).cam_gen.load(SeqCst) == ca.turn() as u8).await;
+        let seen = cb.face(ta).map_or(0, |s| s.n);
+        until("kapat-ac sonrasi goruntu", 8, || cb.face(ta).is_some_and(|s| s.n > seen + 5)).await;
+        // Sinir: dolu odada yeni kamera acilmaz.
+        let fill = || {
+            let o = m(tb);
+            let x = Arc::new(Member { cam: true.into(), tx: mpsc::channel(1).0, cams: mpsc::channel(1).0, back: o.back.clone(), name: "x".into(), id: o.id, conn: o.conn.clone(), low: false.into(), fit: Mutex::new(Fit::new()), rate: Mutex::new(Rate::new(Instant::now())), flow: Flow::default(), seq: 0.into(), queued: 0.into(), need: true.into(), hears: false.into(), rec: false.into(), no_rec: true.into(), caps: 0, tag: 200, mic: false.into(), sees: false.into(), cam_turn: 0.into(), cam_gen: 0.into(), cam_ok: Default::default(), since: Instant::now() });
+            guard(&room.members).push(x);
+        };
+        while room.cams_on() < cam::MAX_ON { fill(); }
+        cb.set(true);
+        until("dolu: acilmadi", 5, || !cb.on()).await;
+        guard(&room.members).retain(|m| m.tag < 200);
+        // Oda bitince herkesin kamerasi birakilir.
+        room.close();
+        until("kapandi", 8, || !ca.on() && !ch.on() && a.lock().view.is_none()).await;
+        ca.set(true);
+        assert!(!ca.on());
+        let _ = task.await;
+    }
+
     /// Konusma oda sahibinden gecer: kapali mikrofon, susturulan ve kurala uymayan paket dagitilmaz.
     #[tokio::test(flavor = "multi_thread")]
     #[ignore]
@@ -2138,7 +2437,7 @@ mod tests {
         let (a, ae) = peer("Ali").await;
         let (b, be) = peer("Banu").await;
         for (s, e) in [(&a, &ae), (&b, &be)] {
-            tokio::spawn(view(s.clone(), e.clone(), Target::Code(room.code.clone()), String::new()));
+            tokio::spawn(view(s.clone(), e.clone(), Target::Code(room.code()), String::new()));
         }
         let list = |s: &Arc<Shared>| s.lock().view.as_ref().and_then(|v| v.room.as_ref().map(|r| (r.you, r.voices.clone()))).unwrap_or_default();
         until("liste", 30, || list(&a).1.len() == 3 && list(&b).1.len() == 3).await;
@@ -2242,38 +2541,54 @@ mod tests {
         until("oda hazir", 25, || room.ready.load(SeqCst)).await;
         doorman(&room);
         let (g, ep) = peer("Ali").await;
-        tokio::spawn(view(g.clone(), ep.clone(), Target::Code(room.code.clone()), String::new()));
+        tokio::spawn(view(g.clone(), ep.clone(), Target::Code(room.code()), String::new()));
         until("goruyor", 30, || g.frames.load(SeqCst) > 0).await;
         tokio::time::sleep(Duration::from_secs(12)).await;
-        SPENT.iter().chain([&capture::UPDATES]).for_each(|a| a.store(0, SeqCst));
-        let (g2, r2) = (g.clone(), room.clone());
-        let (gaps, mb, sent) = tokio::task::spawn_blocking(move || {
-            let (t, b, sent) = (Instant::now(), g2.bytes.load(SeqCst), r2.members()[0].seq.load(SeqCst));
-            let (mut n, mut last, mut gaps) = (g2.frames.load(SeqCst), Instant::now(), vec![]);
-            while t.elapsed() < Duration::from_secs(8) {
-                let now = g2.frames.load(SeqCst);
-                if now != n {
-                    gaps.push(last.elapsed().as_secs_f32() * 1000.0);
-                    (n, last) = (now, Instant::now());
-                }
-                std::thread::sleep(Duration::from_micros(300));
+        // Once kamerasiz, sonra iki kamera acikken (cizilmis goruntu, kamera acilmaz).
+        for cams in [false, true] {
+            if cams {
+                let c = g.lock().view.as_ref().unwrap().cam.clone().unwrap();
+                let o = room.cam().unwrap().clone();
+                c.set(true);
+                assert!(room.open_cam());
+                cam::act(&c, 0);
+                cam::act(&o, 1);
+                let (c2, o2) = (c.clone(), o.clone());
+                // Pencere acikmis gibi goruntulere bakilir.
+                std::thread::spawn(move || while c2.on() { (c2.face(0), o2.face(1)); std::thread::sleep(Duration::from_millis(30)) });
+                until("kameralar", 8, || c.face(0).is_some()).await;
             }
-            (gaps, (g2.bytes.load(SeqCst) - b) as f32 * 8.0 / 8e6, (r2.members()[0].seq.load(SeqCst) - sent) as f32 / 8.0)
-        }).await.unwrap();
-        let sp: Vec<f64> = SPENT.iter().map(|a| a.load(SeqCst) as f64).collect();
-        println!("  ekran {:.1}/sn yenilendi", capture::UPDATES.load(SeqCst) as f32 / 8.0);
-        println!("  kare basina: bekletme {:.1} ms, yakalama {:.1} ms, sikistirma {:.1} ms; {} yeni, {} bos tur", sp[0] / sp[3] / 1e3, sp[1] / sp[3] / 1e3, sp[2] / sp[3] / 1e3, sp[3], sp[4]);
-        let mut s = gaps.clone();
-        s.sort_by(f32::total_cmp);
-        let at = |k: f32| s[((s.len() - 1) as f32 * k) as usize];
-        let size = g.frame.lock().unwrap().as_ref().map(|f| f.img.resolution());
-        println!("  {:.1} kare/sn, bosluk orta {:.1} ms, %95 {:.1} ms, %99 {:.1} ms, {mb:.1} Mbit/sn, {size:?}, gonderilen {sent:.1}/sn, sikistirma {} ms, gecikme {} ms, cozme {} ms", gaps.len() as f32 / 8.0, at(0.5), at(0.95), at(0.99), room.load.1.load(SeqCst), room.members()[0].flow.delay(), g.dec_ms.load(SeqCst));
+            println!("{}", if cams { "iki kamera acik:" } else { "kamerasiz:" });
+            SPENT.iter().chain([&capture::UPDATES]).for_each(|a| a.store(0, SeqCst));
+            let (g2, r2) = (g.clone(), room.clone());
+            let (gaps, mb, sent) = tokio::task::spawn_blocking(move || {
+                let (t, b, sent) = (Instant::now(), g2.bytes.load(SeqCst), r2.members()[0].seq.load(SeqCst));
+                let (mut n, mut last, mut gaps) = (g2.frames.load(SeqCst), Instant::now(), vec![]);
+                while t.elapsed() < Duration::from_secs(8) {
+                    let now = g2.frames.load(SeqCst);
+                    if now != n {
+                        gaps.push(last.elapsed().as_secs_f32() * 1000.0);
+                        (n, last) = (now, Instant::now());
+                    }
+                    std::thread::sleep(Duration::from_micros(300));
+                }
+                (gaps, (g2.bytes.load(SeqCst) - b) as f32 * 8.0 / 8e6, (r2.members()[0].seq.load(SeqCst) - sent) as f32 / 8.0)
+            }).await.unwrap();
+            let sp: Vec<f64> = SPENT.iter().map(|a| a.load(SeqCst) as f64).collect();
+            println!("  ekran {:.1}/sn yenilendi", capture::UPDATES.load(SeqCst) as f32 / 8.0);
+            println!("  kare basina: bekletme {:.1} ms, yakalama {:.1} ms, sikistirma {:.1} ms; {} yeni, {} bos tur", sp[0] / sp[3] / 1e3, sp[1] / sp[3] / 1e3, sp[2] / sp[3] / 1e3, sp[3], sp[4]);
+            let mut s = gaps.clone();
+            s.sort_by(f32::total_cmp);
+            let at = |k: f32| s[((s.len() - 1) as f32 * k) as usize];
+            let size = g.frame.lock().unwrap().as_ref().map(|f| f.img.resolution());
+            println!("  {:.1} kare/sn, bosluk orta {:.1} ms, %95 {:.1} ms, %99 {:.1} ms, {mb:.1} Mbit/sn, {size:?}, gonderilen {sent:.1}/sn, sikistirma {} ms, gecikme {} ms, cozme {} ms", gaps.len() as f32 / 8.0, at(0.5), at(0.95), at(0.99), room.load.1.load(SeqCst), room.members()[0].flow.delay(), g.dec_ms.load(SeqCst));
+        }
         room.close();
     }
 
     /// Ayrilmis biri "kopmustum" diyerek onaysiz giremez.
     async fn no_free_return(room: &Arc<Room>, ep: &Endpoint) {
-        let (id, _) = code::lookup(ep, &room.code).await.unwrap();
+        let id = code::lookup(ep, &room.code()).await.unwrap().id;
         let h = crate::fast::Hello { name: "ev".into(), code: String::new(), password: String::new(), resume: true };
         assert!(crate::fast::knock(ep, id, ROOM_ALPN, h, false, || {}).await.unwrap().is_err());
         assert!(room.members().is_empty());
@@ -2292,7 +2607,7 @@ mod tests {
         let (a, ae) = peer("Ali").await;
         let (b, be) = peer("Banu").await;
         for (s, e) in [(&a, &ae), (&b, &be)] {
-            tokio::spawn(view(s.clone(), e.clone(), Target::Code(room.code.clone()), String::new()));
+            tokio::spawn(view(s.clone(), e.clone(), Target::Code(room.code()), String::new()));
         }
         until("ikisi de goruyor", 30, || a.frames.load(SeqCst) > 0 && b.frames.load(SeqCst) > 0).await;
         let first = capture::monitors()[0].id;
@@ -2393,7 +2708,7 @@ mod tests {
         assert_eq!(a.frames.load(SeqCst), x, "gosteren kendi goruntusunu aliyor");
 
         // Yavas uye kucuk katmani alir, digeri etkilenmez.
-        let slow = tokio::spawn(slow_guest(room.code.clone(), Duration::from_millis(400)));
+        let slow = tokio::spawn(slow_guest(room.code(), Duration::from_millis(400)));
         let small = || room.members().iter().find(|m| m.name == "Yavas" && m.low.load(SeqCst)).map(|m| m.seq.load(SeqCst));
         until("yavas uye kucukte", 30, || small().is_some()).await;
         let s0 = small().unwrap();
@@ -2472,7 +2787,7 @@ mod tests {
         doorman(&room);
         room.hide(true);
         let (g, ep) = peer("Ali").await;
-        tokio::spawn(view(g.clone(), ep, Target::Code(room.code.clone()), String::new()));
+        tokio::spawn(view(g.clone(), ep, Target::Code(room.code()), String::new()));
         until("icerde", 25, || room.members().len() == 1).await;
         let id = room.members()[0].conn.stable_id();
         tokio::time::sleep(STALL + Duration::from_secs(3)).await;
@@ -2493,13 +2808,13 @@ mod tests {
         tokio::spawn(run(h.clone(), room.clone()));
         until("oda hazir", 25, || room.ready.load(SeqCst)).await;
         doorman(&room);
-        tokio::spawn(slow_guest(room.code.clone(), Duration::ZERO));
+        tokio::spawn(slow_guest(room.code(), Duration::ZERO));
         until("ilk uye", 20, || room.members().first().is_some_and(|m| m.flow.acked() > 5)).await;
         let low = room.members()[0].clone();
         guard(&low.fit).low = true;
         low.need.store(true, SeqCst);
         low.low.store(true, SeqCst);
-        tokio::spawn(slow_guest(room.code.clone(), Duration::from_secs(3600)));
+        tokio::spawn(slow_guest(room.code(), Duration::from_secs(3600)));
         until("ikinci uye takildi", 30, || room.members().iter().any(|m| m.id != low.id && m.full(60.0))).await;
         let a = low.flow.acked();
         tokio::time::sleep(Duration::from_secs(4)).await;
@@ -2542,7 +2857,7 @@ mod tests {
             while room.members().len() < n {
                 let before = room.members().len();
                 let want = n - before;
-                for _ in 0..want { tokio::spawn(slow_guest(room.code.clone(), Duration::ZERO)); }
+                for _ in 0..want { tokio::spawn(slow_guest(room.code(), Duration::ZERO)); }
                 until("girdiler", 20, || room.members().len() == n).await;
             }
             tokio::time::sleep(Duration::from_secs(2)).await;

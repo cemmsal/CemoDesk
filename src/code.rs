@@ -35,17 +35,20 @@ pub fn new_password() -> String {
     rand::random_range(100_000..1_000_000u32).to_string()
 }
 
-/// "482 915 307", "482-915-307" ya da duz yazim kabul edilir.
+/// "482 915 307", "482-915-307" ya da duz yazim kabul edilir. Simdilik 9 hane uretilir; ileride 10 haneye
+/// gecilirse eski kalanlar da baglanabilsin diye 10 hane simdiden taninir.
 pub fn parse(s: &str) -> Option<String> {
     if s.chars().any(|c| !c.is_ascii_digit() && !c.is_whitespace() && c != '-') {
         return None;
     }
     let d: String = s.chars().filter(char::is_ascii_digit).collect();
-    (d.len() == 9).then_some(d)
+    matches!(d.len(), 9 | 10).then_some(d)
 }
 
 pub fn pretty(d: &str) -> String {
-    format!("{} {} {}", &d[..3], &d[3..6], &d[6..])
+    let (first, d) = d.split_at(d.len().saturating_sub(9));
+    let d = format!("{} {} {}", &d[..3], &d[3..6], &d[6..]);
+    if first.is_empty() { d } else { format!("{first} {d}") }
 }
 
 async fn key(code: &str) -> Result<SecretKey> {
@@ -61,15 +64,15 @@ async fn key(code: &str) -> Result<SecretKey> {
 }
 
 /// Numarayi yayinlar. `room`: numara bir odaya ait.
-/// Gorev iptal edilince numara gecersiz olur.
-pub async fn publish(code: String, me: EndpointId, room: bool, ready: impl FnOnce()) -> Result<()> {
+/// Gorev iptal edilince numara gecersiz olur. `name`: numarayi yazan kisi dogru yere ulastigini gorsun.
+pub async fn publish(code: String, me: EndpointId, room: bool, name: impl Fn() -> String, ready: impl FnOnce()) -> Result<()> {
     let ep = crate::safe::base().secret_key(key(&code).await?).alpns(vec![ALPN.to_vec()]).clear_ip_transports().bind().await?; // numarayi deneyen adresimizi gormesin
     ep.online().await;
     ready();
     let (slots, lobby) = (std::sync::Arc::new(tokio::sync::Semaphore::new(32)), crate::safe::Lobby::default());
     while let Some(inc) = ep.accept().await {
         let Ok(slot) = slots.clone().try_acquire_owned() else { inc.refuse(); continue };
-        let lobby = lobby.clone();
+        let (lobby, name) = (lobby.clone(), name());
         tokio::spawn(async move {
             let _slot = slot;
             let _ = timeout(Duration::from_secs(10), async {
@@ -81,6 +84,10 @@ pub async fn publish(code: String, me: EndpointId, room: bool, ready: impl FnOnc
                     s.write_all(b"o").await?;
                 }
                 s.finish()?;
+                // Ayri akis: eski surumler yalnizca ilkini okur.
+                let mut s = c.open_uni().await?;
+                s.write_all(name.as_bytes()).await?;
+                s.finish()?;
                 c.closed().await;
                 Ok::<_, anyhow::Error>(())
             }).await;
@@ -89,21 +96,50 @@ pub async fn publish(code: String, me: EndpointId, room: bool, ready: impl FnOnc
     Ok(())
 }
 
+#[cfg(test)]
 pub async fn connect(ep: &Endpoint, code: &str) -> Result<Connection> {
     Ok(ep.connect(key(code).await?.public(), ALPN).await?)
 }
 
-/// (kimlik, oda mi)
-pub async fn lookup(ep: &Endpoint, code: &str) -> Result<(EndpointId, bool)> {
-    let ask = async {
-        let c = connect(ep, code).await?;
-        let mut s = c.accept_uni().await?;
-        let b = s.read_to_end(33).await?;
-        let id: [u8; 32] = b.get(..32).context("eksik kimlik")?.try_into()?;
-        c.close(0u8.into(), b"");
-        Ok::<_, anyhow::Error>((EndpointId::from_bytes(&id)?, b.len() > 32))
-    };
-    timeout(Duration::from_secs(20), ask).await.ok().and_then(|r| r.ok())
+/// `name`: karsinin kendi soyledigi ad. None: eski surum, soylemedi.
+pub struct Found { pub id: EndpointId, pub room: bool, pub name: Option<String> }
+
+/// Numaranin arkasindaki kimlik.
+async fn holder(ep: &Endpoint, at: EndpointId) -> Result<(Connection, EndpointId, bool)> {
+    let c = ep.connect(at, ALPN).await?;
+    let mut s = c.accept_uni().await?;
+    let b = s.read_to_end(33).await?;
+    let id: [u8; 32] = b.get(..32).context("eksik kimlik")?.try_into()?;
+    Ok((c, EndpointId::from_bytes(&id)?, b.len() > 32))
+}
+
+async fn ask(ep: &Endpoint, code: &str) -> Result<Found> {
+    let (c, id, room) = holder(ep, key(code).await?.public()).await?;
+    let name = timeout(Duration::from_millis(1200), async { c.accept_uni().await.ok()?.read_to_end(400).await.ok() }).await.ok().flatten()
+        .map(|b| crate::proto::clean_name(&String::from_utf8_lossy(&b))).filter(|n| !n.is_empty());
+    c.close(0u8.into(), b"");
+    Ok(Found { id, room, name })
+}
+
+/// Numara su an baskasinda mi? Soran, tek kullanimlik bir kimliktir ve adresini gostermez.
+pub async fn taken(code: &str, me: EndpointId) -> bool {
+    let b = crate::safe::base().secret_key(SecretKey::generate()).clear_ip_transports().bind();
+    let Ok(Ok(ep)) = timeout(Duration::from_secs(3), b).await else { return false };
+    let mut used = false;
+    if let Ok(k) = key(code).await {
+        for _ in 0..2 {
+            match timeout(Duration::from_secs(5), holder(&ep, k.public())).await {
+                Ok(r) => { used = r.is_ok_and(|(_, id, _)| id != me); break }
+                Err(_) => {} // belirsiz: yavas agda bir kez daha sor
+            }
+        }
+    }
+    tokio::spawn(async move { let _ = timeout(Duration::from_secs(3), ep.close()).await; });
+    used
+}
+
+pub async fn lookup(ep: &Endpoint, code: &str) -> Result<Found> {
+    timeout(Duration::from_secs(20), ask(ep, code)).await.ok().and_then(|r| r.ok())
         .context("Bu numara bulunamadı. Numarayı kontrol et, karşıda CemoDesk açık olmalı.")
 }
 
@@ -128,7 +164,30 @@ mod tests {
             assert_eq!(parse(&pretty(&c)), Some(c));
         }
         assert_eq!(parse(" 482-915-307\n").as_deref(), Some("482915307"));
+        assert_eq!(parse("4 829 153 071").map(|d| pretty(&d)).as_deref(), Some("4 829 153 071"));
+        assert_eq!(parse("48291530710"), None);
         assert_eq!(parse("48291530"), None);
         assert_eq!(parse("482915307a"), None);
+    }
+
+    /// Iki bilgisayar ayni numarayi cekerse ikincisi fark eder; numarayi yazan karsinin adini gorur.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn number_is_never_shared() {
+        let (code, me, other) = (new_code(), SecretKey::generate().public(), SecretKey::generate().public());
+        let t = std::time::Instant::now();
+        assert!(!taken(&code, me).await);
+        println!("bos numara denetimi {:?}", t.elapsed());
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let c = code.clone();
+        tokio::spawn(async move { publish(c, me, true, || "\u{202e}Deniz (evpc)".into(), move || { let _ = tx.send(()); }).await });
+        rx.await.unwrap();
+        let t = std::time::Instant::now();
+        assert!(taken(&code, other).await);
+        println!("dolu numara denetimi {:?}", t.elapsed());
+        assert!(!taken(&code, me).await, "kendi numaram dolu sayilmaz");
+        let ep = crate::safe::base().secret_key(SecretKey::generate()).bind().await.unwrap();
+        let f = lookup(&ep, &code).await.unwrap();
+        assert!(f.id == me && f.room && f.name.as_deref() == Some("Deniz (evpc)"), "{:?}", f.name);
     }
 }

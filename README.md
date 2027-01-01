@@ -30,6 +30,7 @@ Bir kez bağlandığın kişi arkadaş listene eklenir, sonra numara gerekmez.
 | **Uzak kontrol** | Fare, klavye, ortak pano, ses, birden fazla ekran |
 | **Sadece izle** | Yayın gibi, 1080p ve 60 kareye kadar |
 | **Oda** | En fazla 10 kişi ekranını izler. Süresini ve girenleri sen belirlersin, oda kapanınca silinir |
+| **Kamera** | Odada kamera seçimi, açmadan önce yalnızca senin gördüğün önizleme, oda sahibinin kapatabilmesi. Kaydedilmez |
 | **Sesli konuşma** | Odada mikrofon seçimi, tuşa basınca konuşma, kişiyi kendin için ya da herkes için susturma |
 | **Kontrol iste** | İzlerken fare ve klavye için izin istersin, karşıdaki kabul ederse çalışır |
 | **Kişi bazlı izin** | Her arkadaş için ayrı: kontrol, pano, ses, kayıt |
@@ -51,6 +52,7 @@ Bir kez bağlandığın kişi arkadaş listene eklenir, sonra numara gerekmez.
 
 - Bağlantı uçtan uca şifrelidir ([iroh](https://github.com/n0-computer/iroh), QUIC). Bilgisayarlar doğrudan buluşamazsa veri ortak aktarma sunucusundan şifreli geçer.
 - Sen izin vermeden kimse ekranını göremez. Otomatik kabul ve şifreyle giriş kapalı gelir. İstersen her arkadaşına, yalnızca onun bilgisayarında çalışan ayrı bir şifre verirsin.
+- Numaranı bilen kişi, sen kabul etmeden önce yalnızca takma adını ve bilgisayar adını görebilir. Böylece şifresini yanlış kişiye göndermez.
 - Kabul etmediğin kişi IP adresini göremez. Kabul ettiğin kişi teknik olarak öğrenebilir.
 - Güncellemeler ayrı bir anahtarla imzalanır. İmzası tutmayan dosya kurulmaz. Program açılınca ve 6 saatte bir GitHub'a bakar.
 - Kimin ne zaman hangi izinle bağlandığı yalnızca senin bilgisayarında, en fazla 1000 satırlık bir geçmişte durur.
@@ -65,7 +67,7 @@ Program ücretli bir imza sertifikasıyla imzalanmadığı için Windows ilk aç
 ## Bilinen sınırlar
 
 - Yalnızca Windows. Windows 10'da geliştirildi ve denendi.
-- 0.11 ve daha eski sürümlerle bağlanamaz. Sesli konuşma, kontrol isteme ve odada kayıt için iki tarafta da 0.14 gerekir.
+- 0.11 ve daha eski sürümlerle bağlanamaz. Sesli konuşma, kontrol isteme ve odada kayıt için iki tarafta da 0.14, kamera için 0.15 gerekir.
 - Görüntülü görüşme henüz yok.
 - Yönetici olarak açılmış programları kontrol etmek için CemoDesk'in de yönetici olarak açılması gerekir.
 - Bazı oyunlar uzaktan gelen fare ve klavyeyi kabul etmez.

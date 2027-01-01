@@ -390,7 +390,7 @@ fn sample(d: &[u8], at: u64, len: u64, key: bool) -> Result<IMFSample> {
 type Shot = (u64, bool, Arc<[u8]>);
 
 /// Goruntu yeniden sikistirilmaz, oldugu gibi yazilir. Ses AAC olur. Yarim dosyanin yolunu verir.
-fn write(dir: &Path, pics: &[Shot], pcm: &[(u64, Arc<[u8]>)], end: u64, size: [usize; 2], hd: bool) -> Result<PathBuf> {
+pub(crate) fn write(dir: &Path, pics: &[Shot], pcm: &[(u64, Arc<[u8]>)], end: u64, size: [usize; 2], hd: bool) -> Result<PathBuf> {
     if !hw::mf() {
         bail!("Media Foundation açılmadı");
     }

@@ -9,8 +9,9 @@ pub const ROOM_ALPN: &[u8] = b"cemotex-oda/4";
 /// bilmedigi mesaj kimseye gonderilmez, boylece eski ve yeni surum birbirine baglanabilir.
 pub const CAP_ASK: u8 = 1;
 pub const CAP_VOICE: u8 = 2;
+pub const CAP_CAM: u8 = 4;
 #[cfg(windows)]
-pub const CAPS: u8 = CAP_ASK | CAP_VOICE;
+pub const CAPS: u8 = CAP_ASK | CAP_VOICE | CAP_CAM;
 #[cfg(not(windows))]
 pub const CAPS: u8 = 0;
 /// Odadan ayrilma nedenleri (baglanti kapanis metni).
@@ -21,6 +22,11 @@ pub const MAX_CHAT: usize = 300;
 /// Sesli konusma listesi: mikrofonu acik / oda sahibi konusmasini kapatti.
 pub const MIC_ON: u8 = 1;
 pub const MIC_GAG: u8 = 2;
+/// Ayni listede kamera: acik, oda sahibi kapatti.
+pub const CAM_ON: u8 = 4;
+pub const CAM_GAG: u8 = 8;
+/// Bir kamera karesinin en buyuk hali.
+pub const MAX_CAM: usize = 48 * 1024;
 /// Tanisma mesaji: karsi taraf henuz onaylanmamis.
 pub const MAX_HELLO: usize = 4096;
 pub const MAX_MSG: usize = crate::clip::MAX_TEXT + 64;
@@ -63,6 +69,9 @@ pub enum ToHost {
     Mic(bool),
     /// Odadaki birinin mikrofonunu kapat; kendisi yeniden acabilir. (CAP_VOICE)
     Hush(u8),
+    /// Kameram acik mi, digerlerinin kameralarini goruyor muyum? (CAP_CAM)
+    /// `nth`: kacinci acilis; kamera karelerinin etiketi de budur, eski acilisin yoldaki kareleri ayrilir.
+    Cam { on: bool, see: bool, nth: u8 },
 }
 
 /// Bir karenin karsi taraftaki masrafi, ms.
@@ -122,6 +131,10 @@ pub enum ToViewer {
     Voices { you: u8, list: Vec<(u8, String, u8)> },
     /// Mikrofonun kapatildi. `by` bos ise oda sahibi konusmani kapatti, acamazsin. (CAP_VOICE)
     MicOff { by: String },
+    /// Kameran kapatildi. 0: oda sahibi, 1: cok kamera acik, 2: oda durdu. (CAP_CAM)
+    CamOff(u8),
+    /// Kameranin bit hizi, kbit/sn. (CAP_CAM)
+    CamRate(u16),
 }
 
 pub async fn send<T: Serialize>(s: &mut SendStream, m: &T) -> Result<()> {
@@ -192,6 +205,48 @@ pub async fn send_frame(s: &mut SendStream, mon: u8, seq: u32, data: &[u8]) -> R
     s.write_all(&seq.to_le_bytes()).await?;
     s.write_all(data).await?;
     Ok(())
+}
+
+/// Kamera karesi: kimin, H.264. Ekran yayinindan ayri, dusuk oncelikli iki yonlu akistan gider.
+#[cfg(windows)]
+pub async fn send_cam(s: &mut SendStream, tag: u8, data: &[u8]) -> Result<()> {
+    s.write_all(&((data.len() + 1) as u32).to_le_bytes()).await?;
+    s.write_all(&[tag]).await?;
+    s.write_all(data).await?;
+    Ok(())
+}
+
+/// Kamera akisina yazar. `live` bitince yazma yarida kesilir, akis sifirlanir: bekleyen baytlar gitmez.
+/// Yavas ya da bozuk kamera akisi baglantiyi dusurmez. false: gitmedi, sonraki tam kare olmali.
+#[cfg(windows)]
+pub async fn push_cam(to: &mut Option<SendStream>, conn: &iroh::endpoint::Connection, tag: u8, data: &[u8], live: impl Fn() -> bool) -> bool {
+    use std::time::Duration;
+    let ok = tokio::select! {
+        biased;
+        _ = async { while live() { tokio::time::sleep(Duration::from_millis(15)).await } } => false,
+        r = tokio::time::timeout(Duration::from_secs(6), async {
+            if to.is_none() {
+                let s = conn.open_bi().await?.0;
+                s.set_priority(-2)?; // ekran yayinindan ve konusmadan sonra
+                *to = Some(s);
+            }
+            match to.as_mut() { Some(s) => send_cam(s, tag, data).await, None => bail!("akis yok") }
+        }) => matches!(r, Ok(Ok(()))),
+    };
+    if !ok && let Some(mut s) = to.take() {
+        let _ = s.reset(0u8.into());
+    }
+    ok
+}
+
+#[cfg(windows)]
+pub async fn recv_cam(s: &mut RecvStream) -> Result<(u8, Vec<u8>)> {
+    let mut b = read_block(s, MAX_CAM + 1).await?;
+    if b.len() < 2 {
+        bail!("bos kare");
+    }
+    let d = b.split_off(1);
+    Ok((b[0], d))
 }
 
 pub async fn recv_frame(s: &mut RecvStream) -> Result<Video> {

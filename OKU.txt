@@ -6,6 +6,9 @@ BAĞLANMA
 1. İkiniz de CemoDesk.exe'yi açın. Kurulum yok. İkinizde de 0.12 ya da yenisi olmalı, eski sürümlerle bağlanamaz.
 2. Ekranı paylaşacak kişi, sağda yazan 9 haneli numarayı söyler.
 3. Bağlanacak kişi numarayı yazıp "Bağlan"a basar.
+   Şifre de yazdıysa önce karşıdakinin adı gösterilir. "Evet, bağlan" demeden şifre gönderilmez.
+   Adı karşıdaki kendisi yazar, beklediğin kişi değilse vazgeç.
+   Bunun için numaranı bilen kişi, sen kabul etmeden takma adını ve bilgisayar adını görebilir.
 4. Paylaşan kişinin ekranında onay penceresi çıkar. İzni o verir.
 Bir kez bağlandığın kişi "Arkadaşların" listesine eklenir, sonra numara gerekmez.
 Sık bağlandığının yanındaki yıldıza bas, Favoriler sekmesinde görünür. 8 arkadaştan sonra arama kutusu çıkar.
@@ -30,7 +33,7 @@ ODA (arkadaş grubu)
   Gösteren kişinin sesi gitmez, sadece görüntüsü gider.
 - Oda açıkken CemoDesk penceresi yayında görünmez. Diğer pencerelerin ve bildirimlerin görünür.
 - Oda kapanınca numara, sohbet ve isimler silinir, kimse arkadaş listesine eklenmez.
-- Oda için herkeste 0.10 ya da yenisi olmalı. Sesli konuşma ve kayıt izni için 0.14 gerekir.
+- Oda için herkeste 0.10 ya da yenisi olmalı. Sesli konuşma ve kayıt izni için 0.14, kamera için 0.15 gerekir.
 
 SESLİ KONUŞMA (odada)
 - Mikrofonun her odada kapalı başlar, yalnızca sen açabilirsin. Mikrofon simgesine bas, konuş.
@@ -38,6 +41,10 @@ SESLİ KONUŞMA (odada)
 - Evde ses varsa "Yalnızca tuşa basınca gönder"i seç: sağ Ctrl'yi basılı tuttuğun sürece duyulursun. Tuş değiştirilebilir.
 - Arkadaşının arkasından ses geliyorsa: "Kendim için sustur" ile yalnızca sen duymazsın. "Mikrofonunu kapat" ile herkes için
   kapanır ve kimin kapattığı sohbette yazar. Kimse başkasının mikrofonunu açamaz, kişi isterse kendisi yeniden açar.
+- Kamera: kamera simgesine bas. İlk basışta önce yalnızca sen kendini görürsün, "Kameramı aç" deyince odadakiler de görür.
+  Yanındaki oktan kameranı seçersin, arkadaşlarının görüntüsünü küçültür, büyütür ya da gizlersin. Kutuları sürükleyebilirsin.
+- Kameran her odada kapalı başlar ve hiçbir yere kaydedilmez. Aynı anda en fazla 6 kamera açılır. Oda sahibi birinin
+  kamerasını kapatabilir, ama kimsenin kamerasını açamaz. Kapattığında kameranın ışığı da sönmeli.
 - Kulaklık önerilir. Hoparlör kullanıyorsan "Hoparlörden dinliyorum"u aç, yoksa arkadaşların kendi sesini duyabilir.
 - Konuşmalar hiçbir yere kaydedilmez, "Son 1 dakikayı kaydet" videosuna da girmez.
 
