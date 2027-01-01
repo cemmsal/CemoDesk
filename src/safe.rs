@@ -59,9 +59,10 @@ fn strip(i: &Item) -> Item {
     Item::new(EndpointInfo::from_parts(i.endpoint_id(), EndpointData::new(ok)), i.provenance(), i.last_updated())
 }
 
-/// presets::N0 ile ayni, tek farki gelen cevaplarin suzulmesi.
+/// presets::N0'dan iki farki var: gelen cevaplar suzulur ve modemden kapi istenmez (UPnP, PCP, NAT-PMP).
+/// Internete acik kalan bir kapi taramalarda gorunur; iki taraf onsuz da dogrudan bulusabilir.
 pub fn base() -> iroh::endpoint::Builder {
-    Endpoint::builder(iroh::endpoint::presets::N0).clear_address_lookup()
+    Endpoint::builder(iroh::endpoint::presets::N0).clear_address_lookup().portmapper_config(iroh::endpoint::PortmapperConfig::Disabled)
         .address_lookup(PkarrPublisher::n0_dns())
         .address_lookup(Safe(PkarrResolver::n0_dns()))
         .address_lookup(Safe(DnsAddressLookup::n0_dns()))

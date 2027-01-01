@@ -255,6 +255,7 @@ fn speak(me: &Weak<Voice>) {
             let on = || v.mic() && v.on() && v.turn.load(SeqCst) == turn && TRYING.load(SeqCst) == 0;
             let r = Mic::new(seq).and_then(|mut m| {
                 let r = audio::microphone(&on, |d| {
+                    BROKEN.store(false, SeqCst); // ses geliyor: eski uyari kalmasin
                     let key = match KEY.load(SeqCst) { 0 => None, k => Some(crate::sys::pressed(k)) };
                     let far = if SPEAKERS.load(SeqCst) && audible() { guard(&FAR).0 } else { 0.0 };
                     for p in m.feed(d, key, far)? {
@@ -271,6 +272,9 @@ fn speak(me: &Weak<Voice>) {
             });
             BROKEN.store(r.is_err(), SeqCst);
             LEVEL.store(0, SeqCst);
+            if r.is_err() {
+                std::thread::sleep(Duration::from_millis(300)); // cihaz takili degilken bosuna yorulmasin
+            }
         }
         drop(v);
         std::thread::sleep(Duration::from_millis(60));
@@ -281,14 +285,14 @@ fn listen(me: &Weak<Voice>) {
     crate::hw::com();
     while let Some(v) = me.upgrade().filter(|v| v.on()) {
         let mut far = 0.0;
-        let _ = audio::render(&|| v.on(), |out| {
+        let r = audio::render(&|| v.on(), |out| {
             let Some(pcm) = v.mix(&mut far) else { return false };
             *guard(&FAR) = (far, Some(Instant::now()));
             out.chunks_exact_mut(2).zip(pcm).for_each(|(o, s)| o.fill(s as u16));
             true
         });
         drop(v);
-        std::thread::sleep(Duration::from_millis(60));
+        std::thread::sleep(Duration::from_millis(if r.is_err() { 360 } else { 60 }));
     }
 }
 
@@ -302,9 +306,19 @@ impl Probe {
         std::thread::spawn(move || {
             crate::hw::com();
             let mut m = Mic::new(0);
-            let r = audio::microphone(&|| !s.load(SeqCst), |d| { if let Ok(m) = &mut m { m.feed(d, Some(false), 0.0)?; } Ok(()) });
-            BROKEN.store(r.is_err(), SeqCst);
-            LEVEL.store(0, SeqCst);
+            // Mikrofon cikarilip takilirsa ya da baskasi secilirse deneme surer.
+            while !s.load(SeqCst) {
+                let r = audio::microphone(&|| !s.load(SeqCst), |d| {
+                    BROKEN.store(false, SeqCst);
+                    if let Ok(m) = &mut m { m.feed(d, Some(false), 0.0)?; }
+                    Ok(())
+                });
+                BROKEN.store(r.is_err(), SeqCst);
+                LEVEL.store(0, SeqCst);
+                if r.is_err() {
+                    std::thread::sleep(Duration::from_millis(300));
+                }
+            }
         });
         Self(stop)
     }

@@ -28,6 +28,7 @@ Bir kez bağlandığın kişi arkadaş listene eklenir, sonra numara gerekmez.
 | | |
 |---|---|
 | **Uzak kontrol** | Fare, klavye, ortak pano (yazı ve resim), ses, birden fazla ekran |
+| **Ses cihazı seçimi** | Sesi kulaklıktan, hoparlörden ya da monitörden duy. Diğer programların sesi değişmez |
 | **Dosya gönderme** | Sürükle bırak. Her dosya ayrı sorulur, program dosyaları alınmaz, inen dosya kendiliğinden açılmaz |
 | **Çevrimiçi noktası** | İkiniz de açtıysanız arkadaşının bilgisayarı açık mı görürsün. Kapalı gelir |
 | **Windows ile başlama** | İstersen bilgisayar açılınca saatin yanında bekler |
@@ -43,17 +44,31 @@ Bir kez bağlandığın kişi arkadaş listene eklenir, sonra numara gerekmez.
 | **Tek tıkla güncelleme** | Yeni sürüm çıkınca sorar, imzasını doğrular, sen basmadan kurmaz |
 | **Açık ve koyu tema** | Windows'a uyar ya da elle seçilir |
 
+## Ekran görüntüleri
+
+Kişiler, numaralar ve görüntüler örnektir.
+
 | İzlerken | Biri sana bağlıyken |
 |---|---|
-| ![İzleme ekranı](docs/izleme.png) | ![Bağlı kişi kartı](docs/bagli.png) |
+| ![Arkadaşının ekranını izlerken üstteki çubuk ve açık menü](docs/izleme.png) | ![Bağlı kişinin adı, izinleri ve bağlantıyı kesme düğmesi](docs/bagli.png) |
 
-| Oda | Açık tema |
+| Odanın sahibi | Odada izlerken |
 |---|---|
-| ![Oda](docs/oda.png) | ![Açık tema](docs/ana-acik.png) |
+| ![Oda numarası, odadakiler, kameralar ve alttaki çubuk](docs/oda.png) | ![Odada kamera, mikrofon ve ekran paylaşma düğmeleri](docs/oda-izleme.png) |
+
+| Dosya gelince | Ses ve mikrofon |
+|---|---|
+| ![Dosyayı almak isteyip istemediğini soran pencere](docs/dosya.png) | ![Mikrofon ve ses çıkışı seçimi](docs/ses.png) |
+
+| Açık tema | Ayarlar |
+|---|---|
+| ![Açık temada ana ekran](docs/ana-acik.png) | ![Ayarlar penceresi](docs/ayarlar.png) |
 
 ## Telefon (deneme)
 
 Android ve iPhone uygulaması **deneme aşamasında** ve henüz buradan indirilemiyor. Bilgisayarın ya da odanın ekranını telefondan izlersin, sesini duyarsın ve yazışırsın. Başka uygulamaya geçersen bağlantın 5 dakikaya kadar bekler, sonra kapanır. Telefondan fare ve klavye kullanılmaz, sesli konuşma ve kamera yoktur.
+
+![Android uygulamasının arkadaş listesi ve numarayla bağlanma ekranları](docs/telefon.png)
 
 Kaynak kodu: [mobil](mobil)
 
@@ -63,6 +78,7 @@ Kaynak kodu: [mobil](mobil)
 - Sen izin vermeden kimse ekranını göremez. Otomatik kabul ve şifreyle giriş kapalı gelir. İstersen her arkadaşına, yalnızca onun bilgisayarında çalışan ayrı bir şifre verirsin.
 - Numaranı bilen kişi, sen kabul etmeden önce yalnızca takma adını ve bilgisayar adını görebilir. Böylece şifresini yanlış kişiye göndermez.
 - Kabul etmediğin kişi IP adresini göremez. Kabul ettiğin kişi teknik olarak öğrenebilir.
+- Modeminden internete kapı açmasını istemez (UPnP kullanmaz) ve yerel ağa "buradayım" diye yayın yapmaz.
 - Gelen dosyalar yalnızca İndirilenler > CemoDesk klasörüne iner, "internetten geldi" diye işaretlenir ve Windows'a denetletilir. Bu yine de zararlı dosya olmadığının garantisi değildir.
 - Güncellemeler ayrı bir anahtarla imzalanır. İmzası tutmayan dosya kurulmaz. Program açılınca ve 6 saatte bir GitHub'a bakar.
 - Kimin ne zaman hangi izinle bağlandığı yalnızca senin bilgisayarında, en fazla 1000 satırlık bir geçmişte durur.

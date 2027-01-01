@@ -2363,7 +2363,7 @@ mod tests {
         let (a, ae) = peer("Ali").await;
         let (b, be) = peer("Banu").await;
         for (s, e) in [(&a, &ae), (&b, &be)] {
-            tokio::spawn(view(s.clone(), e.clone(), Target::Code(room.code()), String::new()));
+            tokio::spawn(seen(s.clone(), e.clone(), room.code()));
         }
         let list = |s: &Arc<Shared>| s.lock().view.as_ref().and_then(|v| v.room.as_ref().map(|r| (r.you, r.voices.clone()))).unwrap_or_default();
         until("liste", 30, || list(&a).1.len() == 3 && list(&b).1.len() == 3).await;

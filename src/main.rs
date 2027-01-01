@@ -152,6 +152,9 @@ struct Config {
     /// hoparlorden dinliyor mu, arkadaslarin sesinin kisilmasi (yuzde).
     #[serde(default)]
     mic: String,
+    /// Sesin cikacagi cihaz (bos: Windows'un sectigi).
+    #[serde(default)]
+    out: String,
     /// Kameranin kimligi (bos: ilk kamera); kutular 0: kucuk, 1: buyuk, 2: gizli.
     #[serde(default)]
     cam: String,
@@ -350,6 +353,33 @@ const FILE_OLD: &str = "Arkadaşının CemoDesk'i eski. Dosya göndermek için 0
 /// "Basinca konus" icin secilebilen tuslar (Windows tus kodu).
 const TALK_KEYS: [(u16, &str); 4] = [(0xA3, "Sağ Ctrl"), (0x05, "Fare yan tuşu 1"), (0x06, "Fare yan tuşu 2"), (0x77, "F8")];
 
+/// Arkadaslarin sesi neden gelmiyor?
+fn sound_trouble() -> Option<&'static str> {
+    match audio::OUT_STATE.load(SeqCst) {
+        1 => Some("Seçtiğin ses cihazı takılı değil, ses susuyor. Tak ya da \"Ses ve mikrofon\"dan başkasını seç."),
+        2 => Some("Ses cihazı açılamadı. \"Ses ve mikrofon\"dan başkasını seç."),
+        _ => None,
+    }
+}
+
+/// Ses cihazi secme kutusu. Secilen cihaz cikarildiysa secim korunur, o an ne oldugu soylenir.
+fn sound_choice(ui: &mut egui::Ui, id: &str, want: &mut String, list: &[audio::Device], ready: bool, gone_text: &str) -> bool {
+    const AUTO: &str = "Windows'un seçtiği";
+    let was = want.clone();
+    let gone = ready && !want.is_empty() && !list.iter().any(|d| d.0 == *want);
+    let name = list.iter().find(|d| d.0 == *want).map_or(if gone { "Seçtiğin cihaz takılı değil" } else if want.is_empty() { AUTO } else { "Seçtiğin cihaz" }, |d| &d.1);
+    egui::ComboBox::from_id_salt(id).width(ui.available_width() - 8.0).selected_text(short(name, 46)).show_ui(ui, |ui| {
+        ui.selectable_value(want, String::new(), AUTO);
+        for (id, name) in list {
+            ui.selectable_value(want, id.clone(), short(name, 60));
+        }
+    });
+    if gone {
+        ui.label(look::dim(format!("{gone_text} Takınca geri gelir ya da başkasını seç.")).color(look::WARN()));
+    }
+    *want != was
+}
+
 /// Arkadaslarin konusma sesi. true: kaydedilmeli.
 fn talk_volume(ui: &mut egui::Ui, cfg: &mut Config, w: f32) -> bool {
     let mut v = 100 - cfg.voice_softer.min(100);
@@ -368,6 +398,7 @@ impl Config {
         *cam::DEVICE.lock().unwrap_or_else(|e| e.into_inner()) = self.cam.clone();
         cam::HIDE.store(self.cam_view >= 2, SeqCst);
         *voice::DEVICE.lock().unwrap_or_else(|e| e.into_inner()) = self.mic.clone();
+        audio::choose(&self.out);
         voice::KEY.store(if TALK_KEYS.iter().any(|k| k.0 == self.mic_key) { self.mic_key } else { 0 }, SeqCst);
         voice::SPEAKERS.store(self.speakers, SeqCst);
         voice::VOLUME.store(100 - self.voice_softer.min(100), SeqCst);
@@ -385,8 +416,8 @@ struct App {
     /// Windows ile acilsin mi (kayit defterinden, ayarlar acilinca okunur).
     boot: bool,
     /// Mikrofon penceresi acikken: takili mikrofonlar, son bakis ve deneme.
-    mics: Option<(Arc<Mutex<Vec<audio::Device>>>, Instant, Option<voice::Probe>)>,
-    mic_list: (Arc<Mutex<Vec<audio::Device>>>, Option<Instant>),
+    mics: Option<(Arc<Mutex<audio::Devices>>, Instant, Option<voice::Probe>)>,
+    mic_list: (Arc<Mutex<audio::Devices>>, Option<Instant>),
     cam_list: (Arc<Mutex<Option<Vec<audio::Device>>>>, Option<Instant>),
     /// Kamerayi acmadan once: yalnizca benim gordugum onizleme ve hangi odanin kamerasi.
     cam_try: Option<(Arc<cam::Camera>, Arc<cam::Camera>)>,
@@ -686,7 +717,7 @@ impl App {
         if std::env::args().any(|a| a == boot::HIDDEN) {
             tray::start_hidden();
         }
-        Ok(Self { draft: None, chosen: Default::default(), choosing: Default::default(), boot: boot::on(), mic_list: Default::default(), cam_list: Default::default(), cam_try: None, cam_known: Default::default(), faces: Default::default(), mics: (cfg!(feature = "onizleme") && std::env::var("CEMOTEX_DEMO").as_deref() == Ok("mikrofon")).then(App::look_for_mics), upd, fresh: std::env::args().any(|a| a == "--guncellendi"), picker: None, big: false, era: None, sh, rt, ep, cfg, code: String::new(), find: std::env::var("CEMOTEX_ARA").ok().filter(|_| cfg!(feature = "onizleme")).unwrap_or_default(), pass: String::new(), show_pass: false, typing: None, theirs: None, keep: None, settings: cfg!(feature = "onizleme") && std::env::var("CEMOTEX_DEMO").as_deref() == Ok("ayar"), note: None, painted: None, foreign: None, repaint_title: None, chat: ChatBox { open: cfg!(feature = "onizleme"), ..Default::default() }, host_chat: ChatBox { open: cfg!(feature = "onizleme"), ..Default::default() }, history: cfg!(feature = "onizleme") && std::env::var("CEMOTEX_DEMO").as_deref() == Ok("gecmis"), veiled: false, edit: demo_edit, confirm_delete: false, last_conn: 0, sound: None, sound_sent: false, copied: None, tex: None, logo: look::logo_texture(&cc.egui_ctx), held: vec![], monitor: 0, shown: 0, apart: None, quality: 0, watch: false, quality_sent: 0, full: false, far_keys: true, pointing: false, drawing: false, grab: None,
+        Ok(Self { draft: None, chosen: Default::default(), choosing: Default::default(), boot: boot::on(), mic_list: Default::default(), cam_list: Default::default(), cam_try: None, cam_known: Default::default(), faces: Default::default(), mics: (cfg!(feature = "onizleme") && std::env::var("CEMOTEX_DEMO").as_deref() == Ok("mikrofon")).then(App::look_for_mics), upd, fresh: std::env::args().any(|a| a == "--guncellendi"), picker: None, big: false, era: None, sh, rt, ep, cfg, code: String::new(), find: std::env::var("CEMOTEX_ARA").ok().filter(|_| cfg!(feature = "onizleme")).unwrap_or_default(), pass: String::new(), show_pass: false, typing: None, theirs: None, keep: None, settings: cfg!(feature = "onizleme") && std::env::var("CEMOTEX_DEMO").as_deref() == Ok("ayar"), note: None, painted: None, foreign: None, repaint_title: None, chat: ChatBox { open: cfg!(feature = "onizleme") && std::env::var("CEMOTEX_SOHBETSIZ").is_err(), ..Default::default() }, host_chat: ChatBox { open: cfg!(feature = "onizleme") && std::env::var("CEMOTEX_SOHBETSIZ").is_err(), ..Default::default() }, history: cfg!(feature = "onizleme") && std::env::var("CEMOTEX_DEMO").as_deref() == Ok("gecmis"), veiled: false, edit: demo_edit, confirm_delete: false, last_conn: 0, sound: None, sound_sent: false, copied: None, tex: None, logo: look::logo_texture(&cc.egui_ctx), held: vec![], monitor: 0, shown: 0, apart: None, quality: 0, watch: false, quality_sent: 0, full: false, far_keys: true, pointing: false, drawing: false, grab: None,
             stats: (Instant::now(), 0, 0, String::new()), bar: Bar::new() })
     }
 
@@ -923,8 +954,16 @@ impl App {
                 ui.label(look::dim(if self.find.trim().is_empty() { "Henüz favorin yok. Tümü'nde bir arkadaşının yanındaki yıldıza bas, burada görünsün.".into() } else { format!("\"{}\" adında arkadaşın yok.", self.find.trim()) }));
             }
             ui.spacing_mut().scroll = egui::style::ScrollStyle::thin();
-            egui::ScrollArea::vertical().id_salt("arkadaslar").max_height(300.0).auto_shrink([false, true]).show(ui, |ui| {
-                for c in list {
+            egui::ScrollArea::vertical().id_salt("arkadaslar").max_height(340.0).auto_shrink([false, true]).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for (i, c) in list.into_iter().enumerate() {
+                    // Satirlar arasi ince cizgi, isimle ayni hizadan baslar.
+                    ui.add_space(8.0);
+                    if i > 0 {
+                        let r = ui.max_rect();
+                        ui.painter().hline(r.left() + 70.0..=r.right(), ui.cursor().top(), Stroke::new(1.0, look::LINE()));
+                        ui.add_space(8.0);
+                    }
                     // Sira degisirken basilan dugme baska kisiye gecmesin.
                     ui.push_id(&c.id, |ui| ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
@@ -933,14 +972,14 @@ impl App {
                         if ui.add(egui::Button::new(face).frame(false).min_size(vec2(22.0, 32.0))).on_hover_text(hint).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                             star = Some(c.id.clone());
                         }
-                        let face = ui.scope(|ui| look::avatar(ui, &c.name, &c.id, 32.0)).response.rect;
+                        let face = ui.scope(|ui| look::avatar(ui, &c.name, &c.id, 36.0)).response.rect;
                         if self.sh.near.is(&c.id) {
                             look::online(ui, face);
                         }
                         ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 1.0;
+                            ui.spacing_mut().item_spacing.y = 2.0;
                             // Sagdaki iki dugmeye yer kalsin; sigmayan yazi "..." olur, ustune gelince tamami gorunur.
-                            ui.set_max_width((ui.available_width() - 166.0).max(60.0));
+                            ui.set_max_width((ui.available_width() - 166.0).max(56.0));
                             ui.add(egui::Label::new(look::strong(&c.name, 15.0)).truncate());
                             let color = match c.perm.mode { Mode::Ask => look::DIM(), Mode::Auto => look::WARN(), Mode::Block => look::BAD() };
                             ui.add(egui::Label::new(look::dim(c.perm.summary(c.own.is_some())).size(12.5).color(color)).truncate()).on_hover_text("Sana bağlandığında geçerli olan izinler");
@@ -1275,24 +1314,32 @@ impl App {
         });
     }
 
-    /// Izledigim arkadasin son 1 dakikasi; yalnizca o izin verdiyse.
+    /// Menudeki kayit satiri: izin varsa biriktirmeye baslar, yoksa ister.
+    fn record_row(&self, ui: &mut egui::Ui, allowed: bool) {
+        if self.sh.reel.look().on && allowed {
+            return; // dugmesi cubukta
+        }
+        let waiting = !allowed && self.sh.lock().view.as_ref().is_some_and(|v| v.asked == net::Asked::Waiting);
+        let (label, hint) = match (waiting, allowed) {
+            (true, _) => ("Kayıt izni bekleniyor...", "Arkadaşının izin vermesi bekleniyor"),
+            (_, true) => ("Son 1 dakikayı hazır tut", "Biriktirmeye başlar. Sonra istediğin an son 1 dakikayı kaydedersin."),
+            _ => ("Kayıt için izin iste", "Ekranının son 1 dakikasını kaydetmek için arkadaşından izin ister."),
+        };
+        if look::menu_do(ui, ikon::SCREEN_RECORD, label, false, !waiting, hint) {
+            // Izin tam bu sirada verilmis olabilir: guncel duruma bakilir.
+            let ask = self.sh.lock().view.as_mut().filter(|v| !v.record).map(|v| { v.asked = net::Asked::Waiting; v.tx.send(ToHost::AskRecord) });
+            if ask.is_none() {
+                self.sh.reel_start();
+            }
+            ui.close();
+        }
+    }
+
+    /// Izledigim arkadasin son 1 dakikasi; yalnizca biriktirirken cubukta durur.
     fn record_button(&mut self, ui: &mut egui::Ui, allowed: bool) {
         let reel = &self.sh.reel;
         let l = reel.look();
         if !l.on || !allowed {
-            let waiting = self.sh.lock().view.as_ref().is_some_and(|v| v.asked == net::Asked::Waiting);
-            if !allowed && waiting {
-                look::dock(ui, ikon::SCREEN_RECORD, false, false, "Arkadaşının izin vermesi bekleniyor");
-                return;
-            }
-            let hint = if allowed { "Biriktirmeye başla. Sonra istediğin an son 1 dakikayı kaydedersin." } else { "Ekranını kaydetmek için arkadaşından izin iste" };
-            if look::dock(ui, ikon::SCREEN_RECORD, false, true, hint).clicked() {
-                // Izin tam bu sirada verilmis olabilir: guncel duruma bakilir.
-                let ask = self.sh.lock().view.as_mut().filter(|v| !v.record).map(|v| { v.asked = net::Asked::Waiting; v.tx.send(ToHost::AskRecord) });
-                if ask.is_none() {
-                    self.sh.reel_start();
-                }
-            }
             return;
         }
         if look::dock(ui, ikon::SCREEN_RECORD, true, true, "Hazır tutmayı bırak, biriken silinir").clicked() {
@@ -1614,6 +1661,8 @@ impl App {
             ui.add_space(6.0);
             self.record_card(ui);
         }
+        ui.add_space(70.0); // cubugun altinda bir sey kalmasin
+        self.owner_bar(ui, room);
     }
 
     /// Girmek ve ekranini gostermek isteyenler: en ustte, gozden kacmasin.
@@ -1744,9 +1793,46 @@ impl App {
                 ui.ctx().copy_text(code::pretty(&room.code()));
                 self.copied = Some(Instant::now());
             }
-            if look::wide_ico(ui, ikon::CLOSE, "Odayı kapat", Kind::Danger, true).on_hover_text("Herkes çıkar, numara bir daha çalışmaz").clicked() {
-                room.close();
-            }
+        });
+    }
+
+    /// Oda sahibinin alttaki cubugu: kaydirinca da elinin altinda kalir.
+    fn owner_bar(&mut self, ui: &mut egui::Ui, room: &Arc<room::Room>) {
+        let area = ui.ctx().content_rect();
+        let shadow = egui::Shadow { offset: [0, 4], blur: 18, spread: 0, color: Color32::from_black_alpha(70) };
+        // Orta katman: soru pencereleri ustunde kalir.
+        egui::Area::new(egui::Id::unique("oda-cubugu")).order(egui::Order::Middle).pivot(Align2::CENTER_BOTTOM).fixed_pos(pos2(area.center().x, area.bottom() - 12.0)).movable(false).show(ui.ctx(), |ui| {
+            egui::Frame::new().fill(look::CARD()).stroke(Stroke::new(1.0, look::LINE())).corner_radius(26).shadow(shadow).inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                if let Some(c) = room.cam() {
+                    if !c.on() && room.cams_on() >= cam::MAX_ON {
+                        look::round(ui, ikon::VIDEOCAM_OFF, false, false, "Aynı anda en fazla 6 kamera açılabilir.");
+                    } else {
+                        self.cam_button(ui, &c.clone(), false);
+                    }
+                }
+                if let Some(v) = room.voice() {
+                    let (i, hint) = Self::mic_hint(&v, false);
+                    let (mic, pick) = look::split(ui, i, v.mic(), true, &hint, "Mikrofon seç");
+                    if mic.clicked() {
+                        v.set_mic(!v.mic());
+                    }
+                    self.mic_menu(&pick);
+                }
+                look::gap(ui);
+                let (off, can) = (room.hidden(), room.presenter().is_none() && room.over().is_none());
+                if look::dock(ui, if off { ikon::VISIBILITY_OFF } else { ikon::VISIBILITY }, off, can, if off { "Ekranımı yeniden göster" } else { "Ekranı karart\nOdadakiler bekler, ekranını görmez ve sesini duymaz." }).clicked() {
+                    room.toggle_hide();
+                }
+                let on = room.sound.load(SeqCst);
+                if look::dock(ui, if on { ikon::VOLUME_UP } else { ikon::VOLUME_OFF }, on, true, if on { "Bilgisayarımın sesini kapat" } else { "Bilgisayarımın sesini paylaş\nOyun, müzik, sesli sohbet: çıkan her ses gider." }).clicked() {
+                    room.sound.store(!on, SeqCst);
+                }
+                ui.add_space(4.0);
+                if look::btn(ui, Kind::Danger, ikon::CALL_END, "Odayı kapat").on_hover_text("Herkes çıkar, numara bir daha çalışmaz").clicked() {
+                    room.close();
+                }
+            }));
         });
     }
 
@@ -1788,7 +1874,7 @@ impl App {
                         let (t, c) = match net::link_info(&m.conn) {
                             _ if by == Some(m.id) => ("Ekranını gösteriyor".to_string(), look::ACCENT()),
                             Some((false, _)) => ("Yavaş yol, küçük görüntü".to_string(), look::WARN()),
-                            _ if m.low.load(SeqCst) => ("İnterneti yavaş, küçük görüntü".to_string(), look::WARN()),
+                            _ if m.low.load(SeqCst) && !(cfg!(feature = "onizleme") && std::env::var("CEMOTEX_SOHBETSIZ").is_ok()) => ("İnterneti yavaş, küçük görüntü".to_string(), look::WARN()),
                             Some((_, ms)) => (format!("İzliyor, {ms} ms"), look::OK()),
                             None => ("Bağlanıyor".to_string(), look::DIM()),
                         };
@@ -2038,8 +2124,8 @@ impl App {
         ui.add_space(6.0);
     }
 
-    fn look_for_mics() -> (Arc<Mutex<Vec<audio::Device>>>, Instant, Option<voice::Probe>) {
-        let all = Arc::new(Mutex::new(vec![]));
+    fn look_for_mics() -> (Arc<Mutex<audio::Devices>>, Instant, Option<voice::Probe>) {
+        let all = Arc::<Mutex<audio::Devices>>::default();
         Self::fill_mics(all.clone());
         (all, Instant::now(), None)
     }
@@ -2070,17 +2156,31 @@ impl App {
             }
             ui.ctx().request_repaint_after(Duration::from_millis(300));
             let list = self.mic_list.0.lock().unwrap().clone();
-            let (mut mic, mut key) = (self.cfg.mic.clone(), self.cfg.mic_key);
+            let (mut mic, mut out, mut key) = (self.cfg.mic.clone(), self.cfg.out.clone(), self.cfg.mic_key);
+            let tall = (ui.ctx().content_rect().height() - 190.0).max(160.0);
+            ui.spacing_mut().scroll = egui::style::ScrollStyle::thin();
+            egui::ScrollArea::vertical().max_height(tall).show(ui, |ui| {
             ui.label(look::strong("Mikrofon", 15.0));
             ui.spacing_mut().item_spacing.y = 2.0;
             if look::menu_row(ui, mic.is_empty(), "Windows'un seçtiği") {
                 mic.clear();
             }
-            for (id, name) in &list {
+            for (id, name) in &list.mics {
                 if look::menu_row(ui, mic == *id, &short(name, 36)) {
                     mic = id.clone();
                 }
             }
+            ui.separator();
+            ui.label(look::strong("Sesi nereden duyayım?", 15.0));
+            if look::menu_row(ui, out.is_empty(), "Windows'un seçtiği") {
+                out.clear();
+            }
+            for (id, name) in &list.outs {
+                if look::menu_row(ui, out == *id, &short(name, 36)) {
+                    out = id.clone();
+                }
+            }
+            });
             ui.separator();
             if look::menu_row(ui, key == 0, "Konuşunca gönder") {
                 key = 0;
@@ -2092,8 +2192,8 @@ impl App {
             if look::menu_row(ui, false, "Dene ve ayarla...") {
                 self.mics = Some(Self::look_for_mics());
             }
-            if (&mic, key) != (&self.cfg.mic, self.cfg.mic_key) {
-                (self.cfg.mic, self.cfg.mic_key) = (mic, key);
+            if (&mic, &out, key) != (&self.cfg.mic, &self.cfg.out, self.cfg.mic_key) {
+                (self.cfg.mic, self.cfg.out, self.cfg.mic_key) = (mic, out, key);
                 self.cfg.voice();
                 self.save();
             }
@@ -2342,12 +2442,17 @@ impl App {
     }
 
     /// Ses surucusu yavas olabilir, pencere beklemesin.
-    fn fill_mics(to: Arc<Mutex<Vec<audio::Device>>>) {
+    fn fill_mics(to: Arc<Mutex<audio::Devices>>) {
+        #[cfg(feature = "onizleme")]
+        if std::env::var("CEMOTEX_SESSIZ").is_ok() {
+            let all = |l: [&str; 3]| l.iter().map(|n| (n.to_string(), n.to_string())).collect();
+            *to.lock().unwrap() = audio::Devices { mics: all(["Kulaklık (USB Ses)", "Mikrofon Dizisi", "Web Kamerası"]), outs: all(["Kulaklık (USB Ses)", "Hoparlör", "Monitör (HDMI)"]), mics_ready: true, outs_ready: true };
+            return;
+        }
         std::thread::spawn(move || {
             hw::com();
-            if let Ok(l) = audio::microphones() {
-                *to.lock().unwrap() = l;
-            }
+            let l = audio::devices();
+            *to.lock().unwrap() = l;
         });
     }
 
@@ -2363,20 +2468,14 @@ impl App {
         let m = egui::Modal::new(egui::Id::unique("mikrofon")).frame(look::dialog()).show(ui.ctx(), |ui| {
             let area = ui.ctx().content_rect().size();
             ui.set_width((area.x - 60.0).min(400.0));
-            look::title(ui, ikon::HEADSET_MIC, "Mikrofon ve konuşma", 21.0);
+            look::title(ui, ikon::HEADSET_MIC, "Ses ve mikrofon", 21.0);
             ui.spacing_mut().scroll = egui::style::ScrollStyle::thin();
             egui::ScrollArea::vertical().max_height((area.y - 170.0).max(120.0)).show(ui, |ui| {
-                ui.label(look::dim("Odalarda konuşmak için. Mikrofonun her odada kapalı başlar, yalnızca sen açabilirsin."));
+                ui.label(look::dim("Mikrofon odalarda konuşmak için. Her odada kapalı başlar, yalnızca sen açabilirsin."));
                 ui.add_space(6.0);
                 ui.label(look::strong("Mikrofonun", 15.0));
-                let name = list.iter().find(|d| d.0 == cfg.mic).map_or("Windows'un seçtiği", |d| &d.1);
-                egui::ComboBox::from_id_salt("mikrofon-sec").width(ui.available_width() - 8.0).selected_text(short(name, 46)).show_ui(ui, |ui| {
-                    changed |= ui.selectable_value(&mut cfg.mic, String::new(), "Windows'un seçtiği").changed();
-                    for (id, name) in &list {
-                        changed |= ui.selectable_value(&mut cfg.mic, id.clone(), short(name, 60)).changed();
-                    }
-                });
-                if list.is_empty() {
+                changed |= sound_choice(ui, "mikrofon-sec", &mut cfg.mic, &list.mics, list.mics_ready, "Mikrofonun susuyor, başka mikrofona geçilmez.");
+                if list.mics_ready && list.mics.is_empty() {
                     ui.label(look::dim("Takılı mikrofon bulunamadı. Kulaklığını takınca burada görünür.").color(look::WARN()));
                 }
                 ui.horizontal(|ui| {
@@ -2412,9 +2511,19 @@ impl App {
                     ui.label(look::dim("Konuşunca kendiliğinden gönderir, susunca göndermez. Evde ses varsa \"Tuşa basınca\" daha iyi."));
                 }
                 ui.add_space(8.0);
-                changed |= ui.add(look::toggle(&mut cfg.speakers, "Hoparlörden dinliyorum")).on_hover_text("Arkadaşların kendi sesini duyuyorsa aç. En temizi kulaklıktır.").changed();
+                ui.label(look::strong("Sesi nereden duyayım?", 15.0));
+                changed |= sound_choice(ui, "cikis-sec", &mut cfg.out, &list.outs, list.outs_ready, "Ses başka yerden çıkmasın diye susuyor.");
+                if look::btn(ui, Kind::Soft, ikon::VOLUME_UP, "Sesi dene").on_hover_text("Seçtiğin cihazdan kısa bir melodi çalar.").clicked() {
+                    audio::choose(&cfg.out);
+                    audio::try_out();
+                }
+                if audio::TRY_FAILED.load(SeqCst) && (!list.outs_ready || cfg.out.is_empty() || list.outs.iter().any(|d| d.0 == cfg.out)) {
+                    ui.label(look::dim("Ses bu cihazdan çalınamadı. Başka bir cihaz seç.").color(look::BAD()));
+                }
+                ui.label(look::dim("Arkadaşlarının konuşması ve izlediğin bilgisayarın sesi buradan gelir. Diğer programların değişmez."));
+                changed |= ui.add(look::toggle(&mut cfg.speakers, "Hoparlörden dinliyorum")).on_hover_text("Kulaklık yerine hoparlör seçtiysen aç: arkadaşların kendi sesini geri duymaz. En temizi kulaklıktır.").changed();
                 ui.add_space(6.0);
-                ui.label(look::strong("Arkadaşlarının sesi", 15.0));
+                ui.label(look::strong("Arkadaşlarının konuşma sesi", 15.0));
                 changed |= talk_volume(ui, cfg, 220.0);
             });
             ui.add_space(6.0);
@@ -2439,7 +2548,7 @@ impl App {
         match (v.mic(), gag) {
             (_, true) => (ikon::MIC_OFF, "Oda sahibi konuşmanı kapattı".into()),
             (false, _) => (ikon::MIC_OFF, "Mikrofonu aç\nOdadakiler sesini duyar.".into()),
-            _ if voice::BROKEN.load(SeqCst) => (ikon::MIC, "Mikrofon açılamadı\n\"Mikrofon ve konuşma\" ayarına bak.".into()),
+            _ if voice::BROKEN.load(SeqCst) => (ikon::MIC, "Mikrofon açılamadı\n\"Ses ve mikrofon\" ayarına bak.".into()),
             (_, _) => (ikon::MIC, key.map_or("Mikrofonu kapat\nKonuşunca odadakiler duyar.".into(), |k| format!("Mikrofonu kapat\n{k} basılıyken odadakiler duyar."))),
         }
     }
@@ -2469,31 +2578,18 @@ impl App {
     fn room_voice(&mut self, ui: &mut egui::Ui, room: &room::Room) {
         let Some(v) = room.voice() else { return };
         look::card(ui, 0.0, |ui| {
-            ui.horizontal(|ui| ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (i, hint) = Self::mic_hint(&v, false);
-                let (mic, pick) = look::split(ui, i, v.mic(), true, &hint, "Mikrofon seç");
-                if mic.clicked() {
-                    v.set_mic(!v.mic());
-                }
-                self.mic_menu(&pick);
-                if let Some(c) = room.cam() {
-                    let full = !c.on() && room.cams_on() >= cam::MAX_ON;
-                    if full {
-                        look::round(ui, ikon::VIDEOCAM_OFF, false, false, "Aynı anda en fazla 6 kamera açılabilir.");
-                    } else {
-                        self.cam_button(ui, &c.clone(), false);
-                    }
-                }
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| look::title(ui, ikon::HEADSET_MIC, "Konuşma", 17.0));
-            }));
+            look::title(ui, ikon::HEADSET_MIC, "Konuşma", 17.0);
             let on = v.mic();
-            let (text, c) = if !on { ("Mikrofonun kapalı. Konuşmak için mikrofona bas.", look::DIM()) } else if v.live() { ("Konuşuyorsun, odadakiler duyuyor.", look::OK()) } else if self.cfg.mic_key != 0 { ("Mikrofonun hazır. Konuşurken tuşunu basılı tut.", look::DIM()) } else { ("Mikrofonun açık, konuşman yeterli.", look::DIM()) };
+            let (text, c) = if !on { ("Mikrofonun kapalı. Konuşmak için alttaki mikrofona bas.", look::DIM()) } else if v.live() { ("Konuşuyorsun, odadakiler duyuyor.", look::OK()) } else if self.cfg.mic_key != 0 { ("Mikrofonun hazır. Konuşurken tuşunu basılı tut.", look::DIM()) } else { ("Mikrofonun açık, konuşman yeterli.", look::DIM()) };
             ui.label(look::dim(text).color(c));
             if let Some(e) = *cam::BROKEN.lock().unwrap_or_else(|e| e.into_inner()) && self.cam_try.is_none() {
                 ui.label(look::dim(e).color(look::BAD()));
             }
             if on && voice::BROKEN.load(SeqCst) {
                 ui.label(look::dim("Mikrofon açılamadı, yanındaki oktan başka bir mikrofon seç.").color(look::BAD()));
+            }
+            if !room.members().is_empty() && let Some(t) = sound_trouble() {
+                ui.label(look::dim(t).color(look::WARN()));
             }
             ui.horizontal(|ui| {
                 ui.label(look::dim("Arkadaşların"));
@@ -2508,6 +2604,10 @@ impl App {
     /// Izleyenin cubugundaki konusma dugmeleri: mikrofonum ve konusanlar listesi.
     fn talk_buttons(&mut self, ui: &mut egui::Ui, r: &net::RoomView, v: &Arc<voice::Voice>, tx: &tokio::sync::mpsc::UnboundedSender<ToHost>) {
         let gag = r.voices.iter().any(|l| l.0 == r.you && l.2 & proto::MIC_GAG != 0);
+        let cam = self.sh.lock().view.as_ref().and_then(|v| v.cam.clone());
+        if let Some(c) = cam {
+            self.cam_button(ui, &c, r.voices.iter().any(|l| l.0 == r.you && l.2 & proto::CAM_GAG != 0));
+        }
         let (i, hint) = Self::mic_hint(v, gag);
         let (mic, pick) = look::split(ui, i, v.mic(), !gag, &hint, "Mikrofon seç");
         if mic.clicked() {
@@ -2515,10 +2615,6 @@ impl App {
             let _ = tx.send(ToHost::Mic(v.mic()));
         }
         self.mic_menu(&pick);
-        let cam = self.sh.lock().view.as_ref().and_then(|v| v.cam.clone());
-        if let Some(c) = cam {
-            self.cam_button(ui, &c, r.voices.iter().any(|l| l.0 == r.you && l.2 & proto::CAM_GAG != 0));
-        }
         let some = r.voices.iter().any(|l| v.talking(l.0));
         let who = look::dock(ui, ikon::HEADSET_MIC, some, true, "Konuşanlar\nSesini ayarla, birini kendin için sustur.");
         egui::Popup::menu(&who).id(egui::Id::unique("konusanlar")).gap(12.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
@@ -2552,7 +2648,7 @@ impl App {
                     self.save();
                 }
             });
-            if ui.button((look::ico(ikon::SETTINGS, 18.0), "Mikrofon ve konuşma ayarları")).clicked() {
+            if ui.button((look::ico(ikon::SETTINGS, 18.0), "Ses ve mikrofon ayarları")).clicked() {
                 self.mics = Some(Self::look_for_mics());
             }
         });
@@ -2698,7 +2794,7 @@ impl App {
                     ui.label(look::dim("Arkadaşın oyunda ya da bir programda fareyi kullanamıyorsa buna bas."));
                 }
                 ui.add_space(4.0);
-                if ui.button((look::ico(ikon::MIC, 18.0), "Mikrofon ve konuşma")).clicked() {
+                if ui.button((look::ico(ikon::HEADSET_MIC, 18.0), "Ses ve mikrofon")).clicked() {
                     (self.mics, self.settings) = (Some(Self::look_for_mics()), false);
                 }
                 if ui.button((look::ico(ikon::HISTORY, 18.0), "Bağlantı geçmişi")).clicked() {
@@ -2829,7 +2925,7 @@ impl App {
                     ui.label(look::strong(&p.name, 21.0));
                     ui.label("bilgisayarına bağlanmak istiyor");
                     ui.add_space(4.0);
-                    let (t, bad) = Self::vouch(&self.cfg.contacts, &id, &p.name).unwrap_or(("İlk kez bağlanıyor. Takma adını kendisi yazdı, beklemiyorsan reddet.".into(), false));
+                    let (t, bad) = Self::vouch(&self.cfg.contacts, &id, &p.name).unwrap_or(("İlk kez bağlanıyor. Takma adını kendisi yazdı, beklemiyorsan reddet.".into(), true));
                     ui.label(if bad { look::dim(t).color(look::WARN()) } else { look::dim(t) });
                 });
                 ui.add_space(8.0);
@@ -3161,7 +3257,8 @@ impl App {
             (_, Some(_)) => (ikon::SCHEDULE, "İzin bekleniyor, vazgeç", Kind::Soft),
             _ => (ikon::SCREEN_SHARE, "Ekranımı göster", Kind::Main),
         };
-        if !look::btn(ui, fill, icon, label).clicked() {
+        let idle = v.present.is_none() && v.wish.is_none();
+        if !(if idle { look::dock(ui, icon, false, true, "Ekranımı göster\nOda sahibi izin verirse odadakiler senin ekranını görür.") } else { look::btn(ui, fill, icon, label) }).clicked() {
             return;
         }
         if let Some(p) = &v.present {
@@ -3211,6 +3308,8 @@ impl App {
         let (color, label, why) = health(net::link_info(conn), load, self.sh.dec_ms.load(SeqCst));
         let (waiting, wants) = self.sh.lock().view.as_ref().map_or((false, false), |v| (v.asked == net::Asked::Waiting, v.want == net::Asked::Waiting));
         let speed = self.stats.3.split(',').next().unwrap_or_default();
+        #[cfg(feature = "onizleme")]
+        let speed = if std::env::var("CEMOTEX_SOHBETSIZ").is_ok() { "Bağlantı iyi" } else { speed };
         let (line, tint) = match room {
             _ if wants => ("Kontrol izni bekleniyor...".into(), look::WARN()),
             _ if waiting => ("Kayıt izni bekleniyor...".into(), look::WARN()),
@@ -3332,12 +3431,15 @@ impl App {
                     self.monitor = i;
                     let _ = tx.send(ToHost::Monitor(i));
                 }
-                if let Some(v) = &room {
-                    self.share_button(ui, v);
+                if !narrow || monitors > 1 {
+                    look::gap(ui);
                 }
                 let talk = self.sh.lock().view.as_ref().and_then(|v| v.voice.clone());
                 if let (Some(r), Some(v)) = (&room, talk) {
                     self.talk_buttons(ui, r, &v, &tx);
+                }
+                if let Some(v) = &room {
+                    self.share_button(ui, v);
                 }
                 if room.is_none() && !may_control && caps & proto::CAP_ASK != 0 {
                     let wait = self.sh.lock().view.as_ref().is_some_and(|v| v.want == net::Asked::Waiting);
@@ -3365,30 +3467,20 @@ impl App {
                 if look::dock(ui, if hear { ikon::VOLUME_UP } else { ikon::VOLUME_OFF }, hear, may_hear, hint).clicked() {
                     self.sound = Some(!hear);
                 }
-                if hear && area.width() > 820.0 {
-                    self.volume(ui, 76.0);
-                }
-                if room.as_ref().is_none_or(|r| r.present.is_none() && caps & proto::CAP_ASK != 0) {
+                let may_rec = room.as_ref().is_none_or(|r| r.present.is_none() && caps & proto::CAP_ASK != 0);
+                if may_rec {
                     self.record_button(ui, may_record);
                 }
-                if room.as_ref().is_none_or(|r| r.present.is_none()) {
-                    let hint = if self.pointing { "İşaretlemeyi bitir" } else { "İşaret et\nTıkla, halka çiz. Sürükle, ok çiz. Sağ tık siler.\nArkadaşın ekranında görür, hiçbir yere basılmaz." };
-                    if look::dock(ui, ikon::DRAW, self.pointing, true, hint).clicked() {
-                        (self.pointing, self.drawing) = (!self.pointing, false);
-                        if !self.pointing {
-                            let _ = tx.send(ToHost::Point { kind: point::CLEAR, x: 0, y: 0 });
-                            self.sh.marks.lock().unwrap().put(MY_MARK, "", point::CLEAR, 0, 0);
-                        }
-                    }
-                }
-                if let Some(d) = &desk && look::dock(ui, ikon::ATTACH_FILE, false, d.able, if d.able { "Dosya gönder\nDosyayı görüntünün üstüne sürükleyip bırakabilirsin. Arkadaşına sorulur." } else { FILE_OLD }).clicked() {
-                    self.choose_files(d.clone(), ui.ctx());
+                let may_point = room.as_ref().is_none_or(|r| r.present.is_none());
+                let mut point = false;
+                if may_point && self.pointing {
+                    point = look::dock(ui, ikon::DRAW, true, true, "İşaretlemeyi bitir").clicked();
                 }
                 if look::dock(ui, if self.full { ikon::FULLSCREEN_EXIT } else { ikon::FULLSCREEN }, false, true, if self.full { "Tam ekrandan çık" } else { "Tam ekran" }).clicked() {
                     self.full = !self.full;
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.full));
                 }
-                let more = look::dock(ui, ikon::MORE_HORIZ, false, true, "Diğer ayarlar");
+                let more = look::more(ui, false, "Diğerleri");
                 #[cfg(feature = "onizleme")]
                 if std::env::var("CEMOTEX_MENU").is_ok() {
                     egui::Popup::open_id(ui.ctx(), egui::Id::unique("diger-ayarlar"));
@@ -3396,6 +3488,27 @@ impl App {
                 egui::Popup::menu(&more).id(egui::Id::unique("diger-ayarlar")).gap(12.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                     .frame(egui::Frame::new().fill(look::CARD()).stroke(Stroke::new(1.0, look::LINE())).corner_radius(16).shadow(shadow).inner_margin(14)).show(|ui| {
                     ui.set_width(262.0);
+                    ui.spacing_mut().scroll = egui::style::ScrollStyle::thin();
+                    // Kucuk pencerede alttaki satirlar da erisilebilir kalsin.
+                    let tall = (area.height() - 90.0).max(140.0);
+                    egui::ScrollArea::vertical().max_height(tall).min_scrolled_height(tall).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    if let Some(d) = &desk && look::menu_do(ui, ikon::ATTACH_FILE, "Dosya gönder", false, d.able, if d.able { "Dosyayı görüntünün üstüne sürükleyip bırakabilirsin. Arkadaşına sorulur." } else { FILE_OLD }) {
+                        self.choose_files(d.clone(), ui.ctx());
+                        ui.close();
+                    }
+                    if may_point && look::menu_do(ui, ikon::DRAW, if self.pointing { "İşaretlemeyi bitir" } else { "Ekranda işaret et" }, self.pointing, true, "Tıkla, halka çiz. Sürükle, ok çiz. Sağ tık siler.\nArkadaşın ekranında görür, hiçbir yere basılmaz.") {
+                        point = true;
+                        ui.close();
+                    }
+                    if may_rec {
+                        self.record_row(ui, may_record);
+                    }
+                    if look::menu_do(ui, ikon::HEADSET_MIC, "Ses ve mikrofon", false, true, "Sesin hangi cihazdan geleceğini seç.") {
+                        self.mics = Some(Self::look_for_mics());
+                        ui.close();
+                    }
+                    ui.separator();
                     ui.spacing_mut().item_spacing.y = 8.0;
                     if room.is_none() {
                         ui.label(look::strong("Görüntü", 15.0));
@@ -3420,10 +3533,22 @@ impl App {
                     if ui.add(look::toggle(&mut self.cfg.pin_bar, "Bu çubuk hep açık kalsın")).changed() {
                         self.save();
                     }
+                    #[cfg(feature = "onizleme")]
+                    if std::env::var("CEMOTEX_SOHBETSIZ").is_ok() {
+                        return;
+                    }
                     ui.separator();
                     ui.label(look::dim(&self.stats.3));
+                    });
                 });
-                ui.add_space(2.0);
+                if point {
+                    (self.pointing, self.drawing) = (!self.pointing, false);
+                    if !self.pointing {
+                        let _ = tx.send(ToHost::Point { kind: point::CLEAR, x: 0, y: 0 });
+                        self.sh.marks.lock().unwrap().put(MY_MARK, "", point::CLEAR, 0, 0);
+                    }
+                }
+                ui.add_space(4.0);
                 if look::hang_up(ui, if room.is_some() { "Odadan çık" } else { "Bağlantıyı kes" }).clicked() {
                     conn.close(0u8.into(), b"kesildi");
                 }
@@ -3437,10 +3562,12 @@ impl App {
             _ if self.sh.lock().view.as_ref().is_some_and(|v| matches!(v.want, net::Asked::Refused(t) if t.elapsed() < Duration::from_secs(5))) => Some("Fare ve klavye izni verilmedi."),
             _ if desk.as_ref().is_some_and(|d| d.pic.0.load(SeqCst) == bulk::PIC_GOING) => Some("Kopyaladığın resim karşıya gidiyor..."),
             _ if desk.as_ref().is_some_and(|d| d.pic.0.load(SeqCst) == bulk::PIC_THERE && d.pic.1.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed() < Duration::from_secs(3))) => Some("Resim hazır, karşıda yapıştırabilirsin."),
+            _ if (hear || room.as_ref().is_some_and(|r| r.voices.len() > 1)) && sound_trouble().is_some() => sound_trouble(),
             _ => room.as_ref().and_then(|r| r.told).filter(|t| t.1.elapsed() < Duration::from_secs(5)).map(|t| t.0),
         };
         // Uyari cubuk gizliyken de gorunur.
-        if let Some(t) = warn {
+        // Menu acikken altinda kalan satirlari ortmesin: menu kapaninca yine gorunur.
+        if let Some(t) = warn.filter(|_| !egui::Popup::is_any_open(ui.ctx())) {
             float("uyari", self.bar.rect.map_or(area.top() + 14.0, |r| r.bottom() + 6.0)).interactable(false).show(ui.ctx(), |ui| {
                 egui::Frame::new().fill(look::WARN_BOX()).corner_radius(14).inner_margin(egui::Margin::symmetric(12, 7)).show(ui, |ui| {
                     ui.set_max_width(wide - 24.0);
@@ -3450,7 +3577,7 @@ impl App {
         }
 
         #[cfg(feature = "onizleme")]
-        if room.is_none() && self.chat.new.is_none_or(|n| n.0 < 2) && self.chat.draft.is_empty() {
+        if room.is_none() && std::env::var("CEMOTEX_SOHBETSIZ").is_err() && self.chat.new.is_none_or(|n| n.0 < 2) && self.chat.draft.is_empty() {
             self.chat.draft = " ".into();
             let _ = tx.send(ToHost::Chat("selam, ses ayarına bakıyorum".into()));
             let _ = tx.send(ToHost::Chat("şimdi oldu mu?".into()));
@@ -3668,6 +3795,10 @@ fn draw_cursor(paint: &egui::Painter, r: Rect, (x, y): (u16, u16)) {
 
 /// "Neden yavas?" sorusunun kisa cevabi. link: (dogrudan mi, ms), load: (ekran karti mi, ms).
 fn health(link: Option<(bool, u128)>, load: proto::Cost, dec: u32) -> (Color32, &'static str, String) {
+    #[cfg(feature = "onizleme")]
+    if std::env::var("CEMOTEX_SOHBETSIZ").is_ok() {
+        return (look::OK(), "Bağlantı iyi", String::new()); // gorunmeyen pencere yavas cizer, olcum gercek degil
+    }
     let (direct, ms) = link.unwrap_or((true, 0));
     let lag = Lag::of(load, ms as u32, dec);
     let (c, label, why) = if !direct {

@@ -29,11 +29,11 @@ ARKADAŞIN AÇIK MI? (isteğe bağlı)
 - Listeden sildiğin ya da engellediğin kişiye cevap verilmez.
 
 DOSYA GÖNDERME
-- Biriyle bağlıyken ataş simgesine bas ya da dosyayı CemoDesk penceresine sürükle. Odada dosya gönderilmez.
+- Birinin ekranına bakarken üç nokta (⋮) > "Dosya gönder"e bas. Biri sana bağlıyken üstteki "Dosya"ya bas. Ya da dosyayı CemoDesk penceresine sürükle. Odada dosya gönderilmez.
 - Her dosya karşıdakine ayrı ayrı sorulur. Kabul ederse İndirilenler > CemoDesk klasörüne iner, kendiliğinden açılmaz.
 - Program, betik ve kısayol dosyaları (exe, bat, lnk gibi) adı değiştirilse de alınmaz. Arşivin içinde program varsa uyarı çıkar.
 - Windows inen dosyayı denetler, geçemeyen silinir. Yine de beklemediğin dosyayı alma, tanımadığın dosyayı açma.
-- Tek dosya en fazla 8 GB, sırada en fazla 20 dosya. Klasörü önce zip yap. CemoDesk yönetici olarak açıksa sürükleme çalışmaz, simgeyi kullan.
+- Tek dosya en fazla 8 GB, sırada en fazla 20 dosya. Klasörü önce zip yap. CemoDesk yönetici olarak açıksa sürükleme çalışmaz, menüyü kullan.
 
 RESİM KOPYALA YAPIŞTIR
 - Ortak pano açıkken yazı gibi resim de kopyalanır: ekran görüntüsünü bir tarafta kopyala, "Resim hazır" yazınca diğerinde yapıştır.
@@ -67,6 +67,8 @@ SESLİ KONUŞMA (odada)
   Yanındaki oktan kameranı seçersin, arkadaşlarının görüntüsünü küçültür, büyütür ya da gizlersin. Kutuları sürükleyebilirsin.
 - Kameran her odada kapalı başlar ve hiçbir yere kaydedilmez. Aynı anda en fazla 6 kamera açılır. Oda sahibi birinin
   kamerasını kapatabilir, ama kimsenin kamerasını açamaz. Kapattığında kameranın ışığı da sönmeli.
+- Sesi nereden duyacağını seçebilirsin: Ayarlar > "Ses ve mikrofon" ya da mikrofonun yanındaki ok. Kulaklık, hoparlör ya da monitör olabilir.
+  Arkadaşlarının konuşması ve izlediğin bilgisayarın sesi oradan gelir, diğer programların değişmez. Seçtiğin cihazı çıkarırsan ses başka yerden çıkmaz, susar; takınca geri gelir. Mikrofon da öyle.
 - Kulaklık önerilir. Hoparlör kullanıyorsan "Hoparlörden dinliyorum"u aç, yoksa arkadaşların kendi sesini duyabilir.
 - Konuşmalar hiçbir yere kaydedilmez, "Son 1 dakikayı kaydet" videosuna da girmez.
 
@@ -82,7 +84,7 @@ GÜNCELLEME
 - CemoDesk kişileri adından değil, bilgisayarının anahtarından tanır. Listendeki birinin adını yazan bir yabancıda "Dikkat" uyarısı çıkar.
 
 GÖSTEREREK ANLATMA
-- Bağlıyken ya da odadayken üstteki "İşaret et"e bas. Karşıdaki imlecini adınla görür.
+- Bağlıyken ya da odadayken üç nokta (⋮) > "Ekranda işaret et"e bas. Karşıdaki imlecini adınla görür.
 - Tıklayınca halka, sürükleyince ok çizilir. Hiçbir yere basılmaz, fare izni gerekmez. Birkaç saniyede kendiliğinden silinir.
 - Oda sahibi isterse "Odadakiler ekranımda işaret edebilsin" anahtarını kapatır.
 - Birebir bağlantıda, ekranı gösterilen kişi "Rehber" simgesini açarsa her işarette o anki ekranın resmi alınır ve
@@ -93,11 +95,11 @@ SON 1 DAKİKAYI KAYDETME
 - Kendi ekranın için: oda açarken "Ben de kendi ekranımı kaydedebileyim"i aç. Güzel bir an olunca "Kaydet"e bas ya da oyunda Ctrl + Alt + R yap.
 - Video, Videolar > CemoDesk klasörüne iner. Kaydetmediğin sürece diske hiçbir şey yazılmaz, programdan çıkınca biriken silinir.
 - Herkes kendi bilgisayarında, kendi ekran kartıyla kaydeder. Açıkken 200-300 MB bellek kullanır.
-- Arkadaşının ekranını ancak o izin verirse kaydedebilirsin: üstteki kamera simgesine bas, onun ekranında izin penceresi çıkar.
+- Arkadaşının ekranını ancak o izin verirse kaydedebilirsin: üç nokta (⋮) > "Kayıt için izin iste"ye bas, onun ekranında izin penceresi çıkar.
   Bu izin o bağlantıyla biter. Her seferinde sorulmasın ya da hiç sorulmasın istersen Yetkiler'den kişi bazında seç.
   Bu izin CemoDesk'in kaydını engeller. Ekranını gören biri başka bir programla ya da telefonuyla yine de kaydedebilir.
 - Videoyu yalnızca kaydeden kişinin bilgisayarı oluşturur. Diğerlerine hiçbir şey inmez, görüntüleri yavaşlamaz.
-- Odada: oda sahibi açarken ya da sonradan "Odadakiler kaydedebilsin" diyebilir. Kapalıysa kamera simgesine basan kişi
+- Odada: oda sahibi açarken ya da sonradan "Odadakiler kaydedebilsin" diyebilir. Kapalıysa menüden izin isteyen kişi
   oda sahibinden izin ister, izin verilirse yalnızca o kaydeder. Odada ekranını bir üye gösteriyorsa o görüntü kaydedilemez.
   İzin vermeyen birini ya da bir odayı izlerken kendi kaydın da duraklar.
 
@@ -105,10 +107,11 @@ GÖRÜNÜM
 - Ayarlar > "Görünüm": Windows'a uy, Açık ya da Koyu.
 
 BAĞLIYKEN
-- Bağlanan kişi: çubuk gizlidir, fareyi görüntünün üst kenarının ortasına götürünce açılır. Simgelerin üstüne gelince ne yaptıkları yazar, diğer ayarlar "..." menüsündedir.
+- Bağlanan kişi: çubuk gizlidir, fareyi görüntünün üst kenarının ortasına götürünce açılır. Simgelerin üstüne gelince ne yaptıkları yazar, dosya gönderme, işaretleme, kayıt ve diğer ayarlar üç nokta (⋮) menüsündedir.
+- Odanın sahibi: kamera, mikrofon, ekranı karartma, ses ve "Odayı kapat" pencerenin altındaki çubuktadır.
 - Paylaşan kişi: kimin bağlı olduğunu yazan şerit birkaç saniye görünüp tamamen gizlenir. Fareyi ekranın üst kenarının ortasına götürünce geri gelir.
 - "Kontrol iste": fare iznin yoksa buna bas. Arkadaşının ekranında izin penceresi çıkar, kabul ederse fare ve klavyen çalışır.
-- Ses: karşıdaki bilgisayarın sesini hoparlör simgesiyle açıp kapatır, yanındaki çubukla kısıp açarsın. Bu yalnızca sende değişir.
+- Ses: karşıdaki bilgisayarın sesini hoparlör simgesiyle açıp kapatır, üç nokta (⋮) menüsünden kısıp açarsın. Bu yalnızca sende değişir.
 - Göz simgesi, "Sadece izle": yayın gibi izlersin. Görüntü en iyi kalitede gelir (1080p, 60 kareye kadar), fare ve klavyen karşıya gitmez. Aynı simgeyle geri dönersin.
   Fare iznin yoksa bu kalite kendiliğinden seçilir. İnternet yetmezse kendiliğinden 720p'ye iner.
 - Kesmek için şeritteki "Bağlantıyı kes" ya da Ctrl + Alt + K (oyunda da çalışır).

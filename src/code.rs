@@ -139,7 +139,17 @@ pub async fn taken(code: &str, me: EndpointId) -> bool {
 }
 
 pub async fn lookup(ep: &Endpoint, code: &str) -> Result<Found> {
-    timeout(Duration::from_secs(20), ask(ep, code)).await.ok().and_then(|r| r.ok())
+    // Bir anlik kopma "numara yok" sayilmasin: hemen donen hata iki kez daha denenir.
+    let tries = async {
+        for _ in 0..2 {
+            if let Ok(f) = ask(ep, code).await {
+                return Ok(f);
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        ask(ep, code).await
+    };
+    timeout(Duration::from_secs(20), tries).await.ok().and_then(|r| r.ok())
         .context("Bu numara bulunamadı. Numarayı kontrol et, karşıda CemoDesk açık olmalı.")
 }
 
@@ -170,6 +180,40 @@ mod tests {
         assert_eq!(parse("482915307a"), None);
     }
 
+    /// Numara "hazir" denir denmez arayan da bulur. Once bos mu diye bakilmis olmasi sonucu bozmaz.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn fresh_number_is_found() {
+        let mut all = tokio::task::JoinSet::new();
+        for i in 0..18 {
+            all.spawn(async move {
+                tokio::time::sleep(Duration::from_millis(1500 * (i / 3) as u64)).await;
+                let (code, me) = (new_code(), SecretKey::generate().public());
+                let asked = i % 2 == 0;
+                if asked {
+                    assert!(!taken(&code, me).await);
+                }
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                let c = code.clone();
+                let p = tokio::spawn(async move { publish(c, me, true, || "Deniz".into(), move || { let _ = tx.send(()); }).await });
+                rx.await.unwrap();
+                let ep = crate::safe::base().secret_key(SecretKey::generate()).bind().await.unwrap();
+                let t = std::time::Instant::now();
+                let once = ask(&ep, &code).await.map(|f| f.id == me).map_err(|e| format!("{e:#}"));
+                let first = t.elapsed();
+                let t = std::time::Instant::now();
+                let found = lookup(&ep, &code).await.is_ok_and(|f| f.id == me);
+                p.abort();
+                (asked, once, first, found, t.elapsed())
+            });
+        }
+        let all = all.join_all().await;
+        for (asked, once, first, found, t) in &all {
+            println!("  once soruldu {asked}: tek deneme {once:?} {first:.1?}, lookup {found} {t:.1?}");
+        }
+        assert!(all.iter().all(|x| x.3));
+    }
+
     /// Iki bilgisayar ayni numarayi cekerse ikincisi fark eder; numarayi yazan karsinin adini gorur.
     #[tokio::test(flavor = "multi_thread")]
     #[ignore]
@@ -189,5 +233,10 @@ mod tests {
         let ep = crate::safe::base().secret_key(SecretKey::generate()).bind().await.unwrap();
         let f = lookup(&ep, &code).await.unwrap();
         assert!(f.id == me && f.room && f.name.as_deref() == Some("Deniz (evpc)"), "{:?}", f.name);
+        // Olmayan numara: uzun bekletmeden soylenir.
+        let t = std::time::Instant::now();
+        assert!(lookup(&ep, &new_code()).await.is_err());
+        println!("olmayan numara {:?}", t.elapsed());
+        assert!(t.elapsed() < Duration::from_secs(21));
     }
 }

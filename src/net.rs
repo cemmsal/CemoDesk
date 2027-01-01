@@ -273,7 +273,13 @@ impl Ticket {
 }
 
 #[derive(Debug, PartialEq)]
-enum Admit { Ask, Enter(Grant) }
+enum Admit {
+    Ask,
+    /// Otomatik kabul ya da sifre.
+    Enter(Grant),
+    /// Kopan baglantisi gercekten bekleniyordu. Karsinin "yeniden baglaniyorum" demesi yetmez.
+    Back(Grant),
+}
 
 pub struct ViewSession {
     pub name: String,
@@ -658,17 +664,17 @@ async fn host(sh: &Arc<Shared>, door: &Connection, seat: crate::safe::Seat) -> R
     let fast = { let sh = sh.clone(); tokio::spawn(async move { crate::fast::Fast::take(&sh).await }) };
     let how = match &admit {
         Admit::Ask => "sen onayladın",
-        Admit::Enter(_) if resume => "yeniden bağlandı",
+        Admit::Back(_) => "yeniden bağlandı",
         Admit::Enter(_) if saved.as_ref().is_some_and(|k| k.perm.mode == Mode::Auto) => "otomatik kabul",
         Admit::Enter(_) if saved.as_ref().is_some_and(|k| k.pass.is_some()) => "özel şifresiyle",
         Admit::Enter(_) => "genel şifreyle",
     };
 
     // Sormadan girenin gerekcesi (otomatik kabul ya da sifre), oturum acilirken hala gecerli olmali.
-    let unasked = matches!(admit, Admit::Enter(_)) && !resume;
+    let unasked = matches!(admit, Admit::Enter(_));
     let mut grant = match admit {
         // Sorulmadan giren icin de ses calar ve ustte serit cikar.
-        Admit::Enter(g) => g,
+        Admit::Enter(g) | Admit::Back(g) => g,
         Admit::Ask => {
             let (reply, answer) = oneshot::channel();
             {
@@ -1066,7 +1072,8 @@ impl State {
         if self.host_busy {
             return Err(if self.room.is_some() { "Karşı taraf şu an oda açmış. Ondan oda numarasını iste." } else { "Karşı taraf şu an başka bir bağlantıda." });
         }
-        let grant = if ticket.is_some() {
+        let back = ticket.is_some();
+        let grant = if back {
             ticket
         } else if perm.mode == Mode::Auto || self.check_password(&id.to_z32(), password)? {
             Some(Grant::of(perm))
@@ -1077,7 +1084,7 @@ impl State {
         };
         self.bad = 0;
         self.host_busy = true;
-        Ok(grant.map_or(Admit::Ask, Admit::Enter))
+        Ok(grant.map_or(Admit::Ask, if back { Admit::Back } else { Admit::Enter }))
     }
 
     /// Ok(true): sifre dogru, sorma. Ok(false): sifre verilmedi ya da sifreyle giris kapali, normal onay.
@@ -2288,11 +2295,18 @@ pub(crate) mod tests {
         let t = |left: i64| Some(Ticket { id, grant: g, until: if left > 0 { Instant::now() + Duration::from_secs(9) } else { Instant::now() }, name: None });
         let mut s = State { ticket: t(1), ..new() };
         assert!(s.admit(other, "", "", true).is_err());
-        assert_eq!(s.admit(id, "", "", true), Ok(Admit::Enter(g)));
+        assert_eq!(s.admit(id, "", "", true), Ok(Admit::Back(g)));
         s.host_busy = false;
         assert!(s.admit(id, "", "", true).is_err());
         assert!(State { ticket: t(0), ..new() }.admit(id, "", "", true).is_err());
         assert!(with(Perm::default()).admit(id, "", "", true).is_err(), "hak yoksa kopma sonrasi onay penceresi acilmaz");
+        // Geri donus hakki yokken "yeniden baglaniyorum" demek bir sey kazandirmaz: asil yoldan girmis sayilir.
+        let auto = Perm { mode: Mode::Auto, ..Default::default() };
+        assert_eq!(with(auto).admit(id, "", "", true), Ok(Admit::Enter(Grant::of(auto))));
+        let mut s = with(Perm::default());
+        s.unattended = Some("123456".into());
+        assert!(s.admit(id, "", "000000", true).is_err());
+        assert_eq!(s.admit(id, "", "123456", true), Ok(Admit::Enter(Grant::of(Perm::default()))));
     }
 
     /// Yayin modu ve kaydin baglantiya etkisi. Birinci ekranda hareket (oyun, video) olmali.

@@ -157,7 +157,6 @@ pub mod ikon {
     pub const MOUSE: &str = "\u{e323}";
     pub const MENU_BOOK: &str = "\u{ea19}";
     pub const CONTENT_PASTE: &str = "\u{e14f}";
-    pub const MORE_HORIZ: &str = "\u{e5d3}";
     pub const WEB_ASSET: &str = "\u{e069}";
     pub const MIC: &str = "\u{e31d}";
     pub const MIC_OFF: &str = "\u{e02b}";
@@ -239,7 +238,6 @@ pub fn menu_row(ui: &mut Ui, on: bool, label: &str) -> bool {
     res.on_hover_cursor(CursorIcon::PointingHand).clicked()
 }
 
-/// Cubugun sonundaki kirmizi yuvarlak dugme.
 /// Goruntulu gorusme programlarindaki gibi cift dugme: simge acar kapatir, yanindaki ok aygit sectirir.
 pub fn split(ui: &mut Ui, i: &str, on: bool, enabled: bool, hint: &str, more: &str) -> (Response, Response) {
     let (r, _) = ui.allocate_exact_size(vec2(64.0, 38.0), Sense::hover());
@@ -266,12 +264,46 @@ pub fn split(ui: &mut Ui, i: &str, on: bool, enabled: bool, hint: &str, more: &s
     (main.on_hover_text(hint), arrow.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(more))
 }
 
+/// Cubugun sonundaki genis kirmizi dugme.
 pub fn hang_up(ui: &mut Ui, hint: &str) -> Response {
-    let (r, res) = ui.allocate_exact_size(vec2(58.0, 38.0), Sense::click());
+    let (r, res) = ui.allocate_exact_size(vec2(68.0, 38.0), Sense::click());
     ui.painter().rect_filled(r, 19.0, if res.hovered() { DANGER().gamma_multiply(0.82) } else { DANGER() });
     ui.painter().text(r.center(), Align2::CENTER_CENTER, ikon::CALL_END, FontId::new(21.0, FontFamily::Name("ikon".into())), Color32::WHITE);
     res.widget_info(|| WidgetInfo::labeled(Role::Button, true, hint));
     res.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(hint)
+}
+
+/// Cubuktaki uc nokta. `dot`: menude acik kalan bir sey var.
+pub fn more(ui: &mut Ui, dot: bool, hint: &str) -> Response {
+    let res = dock(ui, "", false, true, hint);
+    let c = res.rect.center();
+    for y in [-6.0, 0.0, 6.0] {
+        ui.painter().circle_filled(c + vec2(0.0, y), 2.1, TEXT());
+    }
+    if dot {
+        ui.painter().circle_filled(c + vec2(10.0, -10.0), 4.0, ACCENT());
+    }
+    res
+}
+
+/// Cubuktaki dugme obekleri arasina ince cizgi.
+pub fn gap(ui: &mut Ui) {
+    let (r, _) = ui.allocate_exact_size(vec2(13.0, 38.0), Sense::hover());
+    ui.painter().vline(r.center().x, r.shrink2(vec2(0.0, 9.0)).y_range(), Stroke::new(1.0, LINE()));
+}
+
+/// Menudeki is: solda simge, yaninda adi.
+pub fn menu_do(ui: &mut Ui, i: &str, label: &str, on: bool, enabled: bool, hint: &str) -> bool {
+    let (r, res) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), if enabled { Sense::click() } else { Sense::hover() });
+    if on || enabled && res.hovered() {
+        ui.painter().rect_filled(r, 10.0, if on { ACCENT().gamma_multiply(0.18) } else { SOFT() });
+    }
+    let c = if enabled { TEXT() } else { DIM().gamma_multiply(0.7) };
+    ui.painter().text(r.left_center() + vec2(20.0, 0.0), Align2::CENTER_CENTER, i, ico_font(20.0), if on { ICON() } else { c });
+    ui.painter().text(r.left_center() + vec2(40.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(14.5), c);
+    res.widget_info(|| WidgetInfo::selected(Role::Button, enabled, on, label));
+    let res = if hint.is_empty() { res } else { res.on_hover_text(hint) };
+    if enabled { res.on_hover_cursor(CursorIcon::PointingHand).clicked() } else { false }
 }
 
 /// Kucuk "1 | 2" secimi (karsidaki ekranlar).

@@ -1,4 +1,10 @@
-- Dosya gönderme: biriyle bağlıyken ataş simgesine bas ya da dosyayı pencereye sürükle. Her dosya ayrı sorulur, program dosyaları alınmaz, inen dosya kendiliğinden açılmaz.
+- Ses çıkışını seç: sesi kulaklıktan, hoparlörden ya da monitörden duy. Ayarlar > "Ses ve mikrofon", "Sesi dene" ile kontrol et.
+- Daha sade çubuk: dosya gönderme, işaretleme ve kayıt artık üç nokta menüsünde, adlarıyla. Oda sahibinin düğmeleri de altta hep elinin altında.
+- Arkadaş listesi daha ferah.
+- Seçtiğin kulaklık ya da mikrofon çıkarsa ses başka cihaza geçmez, susar. Takınca geri gelir.
+- Güvenlik: CemoDesk modeminden artık kapı açmasını istemez (UPnP). İlk kez bağlanan kişi onay penceresinde belirgin yazılır.
+- İnternet bir an takılınca "Bu numara bulunamadı" deyip hemen vazgeçmiyor, yeniden deniyor.
+- Dosya gönderme: biriyle bağlıyken "Dosya gönder"e bas ya da dosyayı pencereye sürükle. Her dosya ayrı sorulur, program dosyaları alınmaz, inen dosya kendiliğinden açılmaz.
 - Resim kopyala yapıştır: ekran görüntüsünü bir bilgisayarda kopyala, diğerinde yapıştır.
 - Çevrimiçi noktası: ikiniz de açarsanız arkadaşının CemoDesk'i açık mı görürsün. Ayarlar'da kapalı gelir.
 - Windows açılınca başlama: Ayarlar'dan açarsan CemoDesk saatin yanında hazır bekler.
