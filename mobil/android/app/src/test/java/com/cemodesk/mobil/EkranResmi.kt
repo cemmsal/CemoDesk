@@ -22,9 +22,9 @@ class EkranResmi {
 
     private val kisiler = listOf("Mert", "Deniz", "Ali", "Zeynep").mapIndexed { i, a -> Arkadas("$i", a, if (i == 0) "x" else "", 0) }
     private val sohbet = listOf(Satir("Mert (evpc)", "Görüntü geliyor mu?", false), Satir("Deniz (telefon)", "Evet, çok net", true), Satir("Mert (evpc)", "Birazdan başlıyorum", false))
-    private val izliyor = Durum(1, true, "izliyor", ad = "Mert (evpc)", ekranlar = 2, sohbet = sohbet)
+    private val izliyor = Durum(1, 0, true, "izliyor", ad = "Mert (evpc)", ekranlar = 2, sohbet = sohbet)
 
-    private fun cek(ad: String, d: Durum = Durum(1, true), tema: Int = 2, sekme: Int = 0, l: List<Arkadas> = kisiler, takma: String = "Deniz", kapandi: Boolean = false, yatay: Boolean = false, once: () -> Unit = {}) {
+    private fun cek(ad: String, d: Durum = Durum(1, 0, true), tema: Int = 2, sekme: Int = 0, l: List<Arkadas> = kisiler, takma: String = "Deniz", kapandi: Boolean = false, yatay: Boolean = false, once: () -> Unit = {}) {
         if (yatay) RuntimeEnvironment.setQualifiers("w844dp-h390dp-land-xhdpi")
         Uyg.d = d; Uyg.tema = tema; Uyg.sekme = sekme; Uyg.arkadaslar = l; Uyg.takma = takma; Uyg.kapandi = kapandi; Uyg.kime = "Mert"
         Uyg.olcum = Olcum(58, 41, 9.4f, 212)
@@ -44,7 +44,7 @@ class EkranResmi {
     @Test fun numara() = cek("4-numara", sekme = 1)
     @Test fun ayar() = cek("5-ayar", sekme = 2)
     @Test fun ad() = cek("6-ad", takma = "")
-    @Test fun onay() = cek("7-onay", Durum(1, true, "onay"))
+    @Test fun onay() = cek("7-onay", Durum(1, 0, true, "onay"))
     @Test fun kapandi() = cek("8-kapandi", kapandi = true)
     @Test fun dikey() = cek("9-dikey", izliyor)
     @Test fun dikeyAcik() = cek("10-dikey-acik", izliyor, tema = 1)

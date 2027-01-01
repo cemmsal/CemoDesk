@@ -30,4 +30,4 @@ targets:
         "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": $(SRCROOT)/lib/aarch64-apple-ios
         "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": $(SRCROOT)/lib/aarch64-apple-ios-sim
         "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
-        OTHER_LDFLAGS: -lcemo_cekirdek -framework Security -framework SystemConfiguration -framework Network -framework CoreFoundation
+        OTHER_LDFLAGS: -lcemo_cekirdek -lresolv -framework Security -framework SystemConfiguration -framework Network -framework CoreFoundation
