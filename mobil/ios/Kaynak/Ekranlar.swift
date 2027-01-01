@@ -110,21 +110,22 @@ private struct Arkadaslar: View {
     var body: some View {
         let hepsi = u.arkadaslar, cok = hepsi.count >= 8
         let ariyor = cok && !aranan.isEmpty
-        let l = ariyor ? hepsi.filter { sade($0.ad).contains(aranan) } : Array(hepsi.dropFirst())
-        let fav = l.filter(\.yildizli), diger = l.filter { !$0.yildizli }
+        let fav = !ariyor && hepsi.count > 1 && u.liste == 1
+        let l = ariyor ? hepsi.filter { sade($0.ad).contains(aranan) } : fav ? hepsi.filter(\.yildizli) : Array(hepsi.dropFirst())
         List {
             Group {
                 Text("Kimi izleyelim?").font(.title.bold()).accessibilityAddTraits(.isHeader)
                 if !u.d.hazir { Text("İnternete bağlanıyor...").font(.subheadline).foregroundStyle(r.soluk) }
                 if cok { arama }
+                if !ariyor, hepsi.count > 1 { Secim(l: [("Tümü", 0), ("Favoriler", 1)], deger: $u.liste) }
                 if let ilk = hepsi.first {
-                    if !ariyor { buyuk(ilk) }
+                    if !ariyor, !fav { buyuk(ilk) }
                 } else { bos }
             }
             .modifier(Sade(ust: 7))
             if ariyor && l.isEmpty { Text("\"\(ara.trimmingCharacters(in: .whitespaces))\" adında arkadaşın yok.").foregroundStyle(r.soluk).modifier(Sade(ust: 10)) }
-            bolum("Favoriler", fav)
-            bolum(fav.isEmpty ? "Diğer arkadaşların" : "Diğerleri", diger)
+            if fav && l.isEmpty { Text("Henüz favorin yok. Tümü'nde bir arkadaşının yıldızına dokun, burada görünsün.").foregroundStyle(r.soluk).modifier(Sade(ust: 10)) }
+            bolum(ariyor || fav ? "" : "Diğer arkadaşların", l)
         }
         .listStyle(.plain).scrollContentBackground(.hidden).environment(\.defaultMinListRowHeight, 0)
         .scrollDismissesKeyboard(.immediately)
@@ -173,7 +174,7 @@ private struct Arkadaslar: View {
 
     @ViewBuilder private func bolum(_ baslik: String, _ l: [Arkadas]) -> some View {
         if !l.isEmpty {
-            Text(baslik).font(.headline).accessibilityAddTraits(.isHeader).modifier(Sade(ust: 12, alt: 4))
+            if !baslik.isEmpty { Text(baslik).font(.headline).accessibilityAddTraits(.isHeader).modifier(Sade(ust: 12, alt: 4)) }
             ForEach(l) { a in
                 HStack(spacing: 12) {
                     Harf(ad: a.ad, boy: 44)

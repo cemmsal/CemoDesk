@@ -41,6 +41,8 @@ struct Olcum { var kare = 0; var ms = 0; var mbit = 0.0; var toplamMb = 0; var d
     @AppStorage("tema") var tema = 0
     /// Arka planda kac dakika sonra kapansin.
     @AppStorage("sure") var sure = 5
+    /// Arkadas listesi: 0 tumu, 1 favoriler.
+    @AppStorage("liste") var liste = 0
     @AppStorage("tasarruf") var tasarruf = true
 
     private(set) var deneme = false
@@ -114,7 +116,7 @@ struct Olcum { var kare = 0; var ms = 0; var mbit = 0.0; var toplamMb = 0; var d
     func yaz(_ s: String) { Cekirdek.sira.async { cemo_yaz(s) } }
     func yildiz(_ a: Arkadas) {
         guard let i = arkadaslar.firstIndex(where: { $0.id == a.id }) else { return }
-        arkadaslar[i].favori = !a.yildizli
+        arkadaslar[i].favori = !arkadaslar[i].yildizli
         let l = arkadaslar
         Cekirdek.sira.async { Kasa.arkadaslar(l) }
     }
@@ -178,6 +180,7 @@ struct Olcum { var kare = 0; var ms = 0; var mbit = 0.0; var toplamMb = 0; var d
             let cok = ["Mert", "Deniz", "Ali", "Zeynep", "Işıl", "İbrahim", "Çağrı", "Gökçe", "Umut", "Selin", "Barış", "Ece"]
             u.arkadaslar = cok.prefix(o["CEMO_KISI"].flatMap(Int.init) ?? 4).map { Arkadas(id: $0, ad: $0, sifre: $0 == "Mert" ? "x" : "", son: Date(), favori: ["Ali", "Selin"].contains($0)) }
         }
+        u.liste = e == "favori" ? 1 : 0
         u.d = Durum(hazir: true)
         switch e {
         case "numara": u.sekme = 1

@@ -25,9 +25,9 @@ class EkranResmi {
     private val sohbet = listOf(Satir("Mert (evpc)", "Görüntü geliyor mu?", false), Satir("Deniz (telefon)", "Evet, çok net", true), Satir("Mert (evpc)", "Birazdan başlıyorum", false))
     private val izliyor = Durum(1, 0, true, "izliyor", ad = "Mert (evpc)", ekranlar = 2, sohbet = sohbet)
 
-    private fun cek(ad: String, d: Durum = Durum(1, 0, true), tema: Int = 2, sekme: Int = 0, l: List<Arkadas> = kisiler, takma: String = "Deniz", kapandi: Boolean = false, yatay: Boolean = false, once: () -> Unit = {}) {
+    private fun cek(ad: String, d: Durum = Durum(1, 0, true), tema: Int = 2, sekme: Int = 0, l: List<Arkadas> = kisiler, takma: String = "Deniz", kapandi: Boolean = false, yatay: Boolean = false, liste: Int = 0, once: () -> Unit = {}) {
         if (yatay) RuntimeEnvironment.setQualifiers("w844dp-h390dp-land-xhdpi")
-        Uyg.d = d; Uyg.tema = tema; Uyg.sekme = sekme; Uyg.arkadaslar = l; Uyg.takma = takma; Uyg.kapandi = kapandi; Uyg.kime = "Mert"
+        Uyg.d = d; Uyg.tema = tema; Uyg.liste = liste; Uyg.sekme = sekme; Uyg.arkadaslar = l; Uyg.takma = takma; Uyg.kapandi = kapandi; Uyg.kime = "Mert"
         Uyg.olcum = Olcum(58, 41, 9.4f, 212)
         c.mainClock.autoAdvance = false
         c.setContent { Uygulama(null) }
@@ -43,6 +43,8 @@ class EkranResmi {
     @Test fun anaAcik() = cek("2-ana-acik", tema = 1)
     @Test fun bos() = cek("3-bos", l = emptyList())
     @Test fun cokKisi() = cek("3b-cok", l = cok)
+    @Test fun favoriler() = cek("3d-favori", l = cok, liste = 1)
+    @Test fun favoriYok() = cek("3e-favori-yok", l = cok.take(3).map { it.copy(favori = false) }, liste = 1)
     @Test fun kaydir() = cek("3c-kaydir", l = cok.take(5), tema = 1) { c.onNodeWithContentDescription("Deniz ekranını izle").performTouchInput { down(center); moveBy(androidx.compose.ui.geometry.Offset(-120f, 0f)); moveBy(androidx.compose.ui.geometry.Offset(-200f, 0f)); up() } }
     @Test fun arama() { for (a in listOf("ISIL", "ışıl", " isil ")) org.junit.Assert.assertEquals(sade("Işıl"), sade(a)); org.junit.Assert.assertEquals("cagri", sade("ÇAĞRI")); org.junit.Assert.assertEquals("ibrahim", sade("İbrahim")) }
     @Test fun numara() = cek("4-numara", sekme = 1)

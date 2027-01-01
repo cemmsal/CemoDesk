@@ -11,6 +11,7 @@ BEKLE=8 cek 1-ana $E=ana
 cek 2-ana-acik $E=ana $T=1
 cek 3-bos $E=bos
 cek 3b-cok $E=ana SIMCTL_CHILD_CEMO_KISI=12
+cek 3d-favori $E=favori SIMCTL_CHILD_CEMO_KISI=12
 cek 3c-tek $E=ana $T=1 SIMCTL_CHILD_CEMO_KISI=1
 cek 4-numara $E=numara
 cek 5-ayar $E=ayar

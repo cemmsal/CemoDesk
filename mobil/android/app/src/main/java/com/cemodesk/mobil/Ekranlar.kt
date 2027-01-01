@@ -61,6 +61,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -149,25 +150,29 @@ private fun ColumnScope.Arkadaslar() {
         if (ara.isNotEmpty()) Dugme("Temizle", zemin = r.yumusak, renk = r.yazi, boy = 48.dp) { ara = "" }
     }
     val aranan = if (cok) sade(ara) else ""
-    val l = if (aranan.isEmpty()) hepsi.drop(1) else hepsi.filter { aranan in sade(it.ad) }
-    if (aranan.isEmpty()) {
+    val fav = aranan.isEmpty() && hepsi.size > 1 && Uyg.liste == 1
+    val l = if (aranan.isNotEmpty()) hepsi.filter { aranan in sade(it.ad) } else if (fav) hepsi.filter { it.favori } else hepsi.drop(1)
+    if (aranan.isEmpty() && hepsi.size > 1) Secim(listOf("Tümü" to 0, "Favoriler" to 1), Uyg.liste) { Uyg.ayarla("liste", it) }
+    if (aranan.isEmpty() && !fav) {
         val ilk = hepsi[0]
-        Kart(islem(ilk) { silinecek = ilk }, kose = 28.dp, ara = 18.dp, ic = PaddingValues(20.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Harf(ilk.ad, 64.dp)
-                Column(Modifier.weight(1f)) {
-                    Yazi("Son izlediğin", boy = 13.sp, renk = r.soluk)
-                    Yazi(ilk.ad, boy = 22.sp, kalin = FontWeight.Bold, satir = 1)
-                    Yazi(izin(ilk), boy = 14.sp, renk = r.soluk)
+        key(ilk.id) {
+            Kayan(ilk, { silinecek = ilk }, 28.dp) {
+                Column(Modifier.fillMaxWidth().padding(20.dp), Arrangement.spacedBy(18.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Harf(ilk.ad, 64.dp)
+                        Column(Modifier.weight(1f)) {
+                            Yazi("Son izlediğin", boy = 13.sp, renk = r.soluk)
+                            Yazi(ilk.ad, boy = 22.sp, kalin = FontWeight.Bold, satir = 1)
+                            Yazi(izin(ilk), boy = 14.sp, renk = r.soluk)
+                        }
+                        Yildiz(ilk)
+                    }
+                    Dugme("Ekranını izle", Modifier.fillMaxWidth(), ikon = Simge.goz) { Uyg.izle(ilk.id, ilk.sifre, ilk.ad) }
                 }
-                Yildiz(ilk)
             }
-            Dugme("Ekranını izle", Modifier.fillMaxWidth(), ikon = Simge.goz) { Uyg.izle(ilk.id, ilk.sifre, ilk.ad) }
         }
-    } else if (l.isEmpty()) Yazi("\"${ara.trim()}\" adında arkadaşın yok.", renk = r.soluk)
-    val (fav, diger) = l.partition { it.favori }
-    Bolum("Favoriler", fav) { silinecek = it }
-    Bolum(if (fav.isEmpty()) "Diğer arkadaşların" else "Diğerleri", diger) { silinecek = it }
+    } else if (l.isEmpty()) Yazi(if (fav) "Henüz favorin yok. Tümü'nde bir arkadaşının yıldızına dokun, burada görünsün." else "\"${ara.trim()}\" adında arkadaşın yok.", renk = r.soluk)
+    Bolum(if (fav || aranan.isNotEmpty()) "" else "Diğer arkadaşların", l) { silinecek = it }
 
     silinecek?.let { a ->
         Dialog({ silinecek = null }) {
@@ -186,7 +191,7 @@ private fun Bolum(baslik: String, l: List<Arkadas>, sil: (Arkadas) -> Unit) {
     if (l.isEmpty()) return
     val r = LocalRenk.current
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Yazi(baslik, Modifier.semantics { heading() }, 17.sp, kalin = FontWeight.SemiBold)
+        if (baslik.isNotEmpty()) Yazi(baslik, Modifier.semantics { heading() }, 17.sp, kalin = FontWeight.SemiBold)
         l.forEach { a ->
             key(a.id) {
                 Kayan(a, { sil(a) }) {
@@ -222,9 +227,9 @@ private fun islem(a: Arkadas, sil: () -> Unit) = Modifier
 
 /** Sola cekince "Çıkar" dugmesi acik kalir, saga cekip birakinca yildiz degisir. */
 @Composable
-private fun Kayan(a: Arkadas, sil: () -> Unit, icerik: @Composable () -> Unit) {
+private fun Kayan(a: Arkadas, sil: () -> Unit, kose: Dp = 22.dp, icerik: @Composable () -> Unit) {
     val r = LocalRenk.current
-    val s = RoundedCornerShape(22.dp)
+    val s = RoundedCornerShape(kose)
     val kapsam = rememberCoroutineScope()
     val x = remember { Animatable(0f) }
     val en = with(LocalDensity.current) { 96.dp.toPx() }

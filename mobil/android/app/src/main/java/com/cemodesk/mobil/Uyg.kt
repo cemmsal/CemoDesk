@@ -42,6 +42,8 @@ object Uyg {
     var takma by mutableStateOf("")
     /** 0 telefona uy, 1 acik, 2 koyu. */
     var tema by mutableIntStateOf(0)
+    /** Arkadas listesi: 0 tumu, 1 favoriler. */
+    var liste by mutableIntStateOf(0)
     /** Arka planda kac dakika sonra kapansin. */
     var sure by mutableIntStateOf(5)
     var tasarruf by mutableStateOf(true)
@@ -62,7 +64,7 @@ object Uyg {
         if (::kasa.isInitialized) return
         kasa = Kasa(ctx.applicationContext)
         takma = kasa.takma
-        tema = kasa.sayi("tema", 0); sure = kasa.sayi("sure", 5); tasarruf = kasa.sayi("tasarruf", 1) == 1
+        tema = kasa.sayi("tema", 0); liste = kasa.sayi("liste", 0); sure = kasa.sayi("sure", 5); tasarruf = kasa.sayi("tasarruf", 1) == 1
         ag = ctx.getSystemService(ConnectivityManager::class.java)
         arkadaslar = kasa.arkadaslar()
         sira.execute { Cekirdek.hazirla(ctx.applicationContext); Cekirdek.kur(kasa.kimlik(), kasa.takma, cihaz) }
@@ -81,7 +83,7 @@ object Uyg {
     }
 
     fun ayarla(k: String, v: Int) {
-        when (k) { "tema" -> tema = v; "sure" -> sure = v; "tasarruf" -> tasarruf = v == 1 }
+        when (k) { "tema" -> tema = v; "liste" -> liste = v; "sure" -> sure = v; "tasarruf" -> tasarruf = v == 1 }
         kasa.sayiYaz(k, v)
     }
 
