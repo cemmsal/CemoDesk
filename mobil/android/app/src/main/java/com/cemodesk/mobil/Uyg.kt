@@ -2,6 +2,7 @@ package com.cemodesk.mobil
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -17,7 +18,7 @@ import java.util.concurrent.Executors
 data class Satir(val kim: String, val yazi: String, val ben: Boolean)
 
 data class Durum(
-    val surum: Long = -1, val hazir: Boolean = false, val asama: String = "bos", val neden: String = "", val ad: String = "", val kimlik: String = "",
+    val surum: Long = -1, val nesil: Int = 0, val hazir: Boolean = false, val asama: String = "bos", val neden: String = "", val ad: String = "", val kimlik: String = "",
     val oda: Boolean = false, val ekranlar: Int = 1, val ekran: Int = 0, val gizli: Boolean = false, val odadakiler: List<String> = emptyList(),
     val kalanDk: Int = 0, val sohbet: List<Satir> = emptyList(),
 )
@@ -50,6 +51,10 @@ object Uyg {
     private var hedef = ""
     private var sifre = ""
     private var alta = 0L
+    /// Her baglanti ve bitirmede artar; eskisinden kalan haber yenisine karismaz.
+    private var nesil = 0
+    private var kaliteElle = false
+    private var pahali = false
 
     val cihaz: String get() = Build.MODEL ?: "telefon"
 
@@ -63,6 +68,7 @@ object Uyg {
         sira.execute { Cekirdek.hazirla(ctx.applicationContext); Cekirdek.kur(kasa.kimlik(), kasa.takma, cihaz) }
         ag?.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(n: android.net.Network) = emir(Cekirdek.AG_DEGISTI)
+            override fun onCapabilitiesChanged(n: android.net.Network, c: NetworkCapabilities) { el.post { agTuru(!c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) } }
         })
     }
 
@@ -82,24 +88,34 @@ object Uyg {
     fun izle(h: String, s: String, ad: String) {
         hedef = h; sifre = s; kime = ad; kapandi = false
         d = Durum(surum = d.surum, hazir = d.hazir, asama = "ariyor")
-        kalite = if (tasarruf && ag?.isActiveNetworkMetered == true) 3 else 4
+        pahali = ag?.isActiveNetworkMetered == true
+        kaliteElle = false
+        kalite = if (tasarruf && pahali) 3 else 4
         val q = kalite
-        sira.execute { Cekirdek.emir(Cekirdek.KALITE, q); if (!Cekirdek.baglan(h, s)) el.post { d = d.copy(asama = "bitti", neden = "Numara 9 haneli olmalı.") } }
+        val n = ++nesil
+        sira.execute { Cekirdek.emir(Cekirdek.KALITE, q); if (!Cekirdek.baglan(h, s, n)) el.post { if (n == nesil) d = d.copy(asama = "bitti", neden = "Numara 9 haneli olmalı.") } }
     }
 
     fun yeniden() = izle(hedef, sifre, kime)
 
-    fun bitir() { kapandi = false; d = d.copy(asama = "bos"); emir(Cekirdek.BITIR) }
+    /// Izlerken Wi-Fi'dan mobil internete gecildi ya da dondu; elle secilen kaliteye dokunulmaz.
+    private fun agTuru(p: Boolean) {
+        if (p == pahali) return
+        pahali = p
+        if (tasarruf && bagli && !kaliteElle) { kalite = if (p) 3 else 4; emir(Cekirdek.KALITE, kalite) }
+    }
 
-    fun kaliteSec(q: Int) { kalite = q; emir(Cekirdek.KALITE, q) }
+    fun bitir() { nesil++; kapandi = false; d = d.copy(asama = "bos"); emir(Cekirdek.BITIR) }
+
+    fun kaliteSec(q: Int) { kaliteElle = true; kalite = q; emir(Cekirdek.KALITE, q) }
 
     fun yaz(s: String) { sira.execute { Cekirdek.yaz(s) } }
 
-    fun sil(a: Arkadas) { arkadaslar = arkadaslar.filter { it.id != a.id }; kasa.arkadaslar(arkadaslar) }
+    fun sil(a: Arkadas) { arkadaslar = arkadaslar.filter { it.id != a.id }; val l = arkadaslar; sira.execute { kasa.arkadaslar(l) } }
 
     private val bagli get() = d.asama in listOf("ariyor", "onay", "izliyor", "kopuk")
 
-    private val zaman = Runnable { if (alta != 0L && bagli) { emir(Cekirdek.BITIR); d = d.copy(asama = "bos"); kapandi = true } }
+    private val zaman = Runnable { if (alta != 0L && bagli) { nesil++; emir(Cekirdek.BITIR); d = d.copy(asama = "bos"); kapandi = true } }
 
     fun arkada() {
         if (!bagli) return
@@ -123,7 +139,7 @@ object Uyg {
         val o = JSONObject(j)
         if (o.getLong("surum") == surum) return surum
         val y = Durum(
-            o.getLong("surum"), o.getBoolean("hazir"), o.getString("asama"), o.getString("neden"), o.getString("ad"), o.getString("kimlik"),
+            o.getLong("surum"), o.getInt("nesil"), o.getBoolean("hazir"), o.getString("asama"), o.getString("neden"), o.getString("ad"), o.getString("kimlik"),
             o.getBoolean("oda"), o.getInt("ekranlar"), o.getInt("ekran"), o.getBoolean("gizli"), o.getJSONArray("odadakiler").let { a -> List(a.length()) { a.getString(it) } },
             o.getInt("kalan_dk"), o.getJSONArray("sohbet").let { a: JSONArray -> List(a.length()) { i -> a.getJSONObject(i).let { Satir(it.getString("kim"), it.getString("yazi"), it.getBoolean("ben")) } } },
         )
@@ -132,6 +148,7 @@ object Uyg {
     }
 
     private fun yeni(y: Durum) {
+        if (y.nesil != nesil) { d = d.copy(surum = y.surum, hazir = y.hazir); return }
         val once = d.asama
         d = y
         if (y.asama == "izliyor" && once != "izliyor") {

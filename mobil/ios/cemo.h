@@ -7,7 +7,7 @@
 void cemo_birak(char *p);
 void cemo_yeni_anahtar(uint8_t *p32);
 bool cemo_kur(const uint8_t *anahtar32, const char *takma, const char *cihaz);
-bool cemo_baglan(const char *hedef, const char *sifre);
+bool cemo_baglan(const char *hedef, const char *sifre, uint32_t nesil);
 char *cemo_durum(uint64_t surum, int32_t ms);
 char *cemo_olcum(void);
 int64_t cemo_kare(uint8_t *p, size_t n, int32_t ms);

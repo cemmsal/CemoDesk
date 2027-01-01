@@ -167,7 +167,7 @@ private fun Numara() {
     val ctx = LocalContext.current
     var n by rememberSaveable { mutableStateOf("") }
     var sifreli by rememberSaveable { mutableStateOf(false) }
-    var sifre by rememberSaveable { mutableStateOf("") }
+    var sifre by remember { mutableStateOf("") }
     var uyari by remember { mutableStateOf(false) }
     val koy = { s: String -> n = s.filter(Char::isDigit).take(9); uyari = false }
     Baslik("Numarayla bağlan")

@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let i = Izleyici::new(yeni_anahtar(), "Deneme", "telefon").unwrap();
-    assert!(i.baglan(&a[0], &a[1]), "hedef yanlis");
+    assert!(i.baglan(&a[0], &a[1], 1), "hedef yanlis");
     let (t, mut n, mut tam, mut ilk) = (Instant::now(), 0, 0, None);
     let sure = Duration::from_secs(a[2].parse().unwrap());
     let mut durakladi = 0u64;

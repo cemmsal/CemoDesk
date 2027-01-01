@@ -29,9 +29,9 @@ pub unsafe extern "C" fn cemo_kur(anahtar: *const u8, takma: *const c_char, ciha
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cemo_baglan(hedef: *const c_char, sifre: *const c_char) -> bool {
+pub unsafe extern "C" fn cemo_baglan(hedef: *const c_char, sifre: *const c_char, nesil: u32) -> bool {
     let (h, s) = unsafe { (metin(hedef), metin(sifre)) };
-    IZ.get().is_some_and(|i| i.baglan(&h, &s))
+    IZ.get().is_some_and(|i| i.baglan(&h, &s, nesil))
 }
 
 #[unsafe(no_mangle)]

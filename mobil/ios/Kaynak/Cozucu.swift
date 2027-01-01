@@ -55,7 +55,12 @@ final class Cozucu: @unchecked Sendable {
     static func ayir(_ d: UnsafeBufferPointer<UInt8>) -> [Range<Int>] {
         var l: [Range<Int>] = []
         var (bas, i) = (-1, 0)
-        func ekle(_ son: Int) { var s = son; while s > bas, d[s - 1] == 0 { s -= 1 }; if bas >= 0, s > bas { l.append(bas..<s) } }
+        func ekle(_ son: Int) {
+            if bas < 0 { return }
+            var s = son
+            while s > bas, d[s - 1] == 0 { s -= 1 }
+            if s > bas { l.append(bas..<s) }
+        }
         while i + 2 < d.count {
             if d[i + 2] > 1 { i += 3 } else if d[i] == 0, d[i + 1] == 0, d[i + 2] == 1 { ekle(i); bas = i + 3; i += 3 } else { i += 1 }
         }
@@ -77,7 +82,8 @@ final class Cozucu: @unchecked Sendable {
             }
         }
         if yeni.count >= 2, yeni != ps { ac(yeni) }
-        guard let bicim, let oturum, !veri.isEmpty else { return boz() }
+        if veri.isEmpty { _ = cemo_cozuldu(seq); return } // yalnizca ayar paketi
+        guard let bicim, let oturum else { return boz() }
         var blok: CMBlockBuffer?
         guard CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: veri.count, blockAllocator: nil, customBlockSource: nil, offsetToData: 0, dataLength: veri.count, flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &blok) == noErr, let blok,
               CMBlockBufferReplaceDataBytes(with: veri, blockBuffer: blok, offsetIntoDestination: 0, dataLength: veri.count) == noErr else { return boz() }

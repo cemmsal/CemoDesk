@@ -118,7 +118,7 @@ fun Izle(ana: Ana?) = BoxWithConstraints(Modifier.fillMaxSize().background(Color
             }
         })
     val durum = when { Uyg.d.asama == "kopuk" -> "Yeniden bağlanıyor"; Uyg.d.gizli -> "Ekranını kararttı"; else -> null }
-    if (durum != null) Box(Modifier.offset(0.dp, gy).size(en, gh).background(Color(if (Uyg.d.gizli) 0xFF0B0F16 else 0xC8080B12)), Alignment.Center) {
+    if (durum != null) Box(Modifier.offset(0.dp, if (altta) gy else 0.dp).size(en, if (altta) gh else boy).background(Color(if (Uyg.d.gizli) 0xFF0B0F16 else 0xC8080B12)), Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Yazi(durum, boy = 17.sp, renk = Color.White, kalin = FontWeight.SemiBold)
             Yazi(if (Uyg.d.gizli) "Birazdan döner" else "Bir şey yapman gerekmiyor", boy = 14.sp, renk = Color(0xFFD5DDE8))

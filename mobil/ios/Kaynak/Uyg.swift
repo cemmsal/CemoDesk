@@ -5,6 +5,7 @@ struct Satir: Decodable, Hashable { var kim: String; var yazi: String; var ben: 
 
 struct Durum: Decodable {
     var surum: UInt64 = .max
+    var nesil: UInt32 = 0
     var hazir = false
     var asama = "bos"
     var neden = ""
@@ -49,6 +50,9 @@ struct Olcum { var kare = 0; var ms = 0; var mbit = 0.0; var toplamMb = 0; var d
     private var izin = UIBackgroundTaskIdentifier.invalid
     private let ag = NWPathMonitor()
     private var pahali = false
+    /// Her baglanti ve bitirmede artar; eskisinden kalan haber yenisine karismaz.
+    private var nesil: UInt32 = 0
+    private var kaliteElle = false
     private var onceki = (kare: 0, bayt: Int64(0), an: Date())
 
     var bagli: Bool { ["ariyor", "onay", "izliyor", "kopuk"].contains(d.asama) }
@@ -63,7 +67,7 @@ struct Olcum { var kare = 0; var ms = 0; var mbit = 0.0; var toplamMb = 0; var d
         Cekirdek.sira.async { let k = Kasa.kimlik(); _ = cemo_kur(k, t, c) }
         ag.pathUpdateHandler = { p in
             Cekirdek.emir(.agDegisti)
-            Task { @MainActor in Uyg.bu.pahali = p.isExpensive }
+            Task { @MainActor in Uyg.bu.agTuru(p.isExpensive) }
         }
         ag.start(queue: .global(qos: .utility))
         Thread.detachNewThread {
@@ -88,20 +92,30 @@ struct Olcum { var kare = 0; var ms = 0; var mbit = 0.0; var toplamMb = 0; var d
         (hedef, sifre, kime, kapandi) = (h, s, ad, false)
         d = Durum(surum: d.surum, hazir: d.hazir, asama: "ariyor")
         kalite = tasarruf && pahali ? 3 : 4
-        let q = kalite
+        kaliteElle = false
+        nesil += 1
+        let q = kalite, n = nesil
         Cekirdek.sira.async {
             cemo_emir(Emir.kalite.rawValue, Int32(q))
-            if !cemo_baglan(h, s) { DispatchQueue.main.async { Uyg.bu.d.asama = "bitti"; Uyg.bu.d.neden = "Numara 9 haneli olmalı." } }
+            if !cemo_baglan(h, s, n) { DispatchQueue.main.async { if Uyg.bu.nesil == n { Uyg.bu.d.asama = "bitti"; Uyg.bu.d.neden = "Numara 9 haneli olmalı." } } }
         }
     }
 
     func yeniden() { izle(hedef, sifre, kime) }
-    func bitir() { kapandi = false; d.asama = "bos"; Cekirdek.emir(.bitir) }
-    func kaliteSec(_ q: Int) { kalite = q; Cekirdek.emir(.kalite, q) }
+    /// Izlerken Wi-Fi'dan mobil internete gecildi ya da dondu; elle secilen kaliteye dokunulmaz.
+    private func agTuru(_ p: Bool) {
+        if p == pahali { return }
+        pahali = p
+        if tasarruf, bagli, !kaliteElle { kalite = p ? 3 : 4; Cekirdek.emir(.kalite, kalite) }
+    }
+
+    func bitir() { nesil += 1; kapandi = false; d.asama = "bos"; Cekirdek.emir(.bitir) }
+    func kaliteSec(_ q: Int) { kaliteElle = true; kalite = q; Cekirdek.emir(.kalite, q) }
     func yaz(_ s: String) { Cekirdek.sira.async { cemo_yaz(s) } }
-    func sil(_ a: Arkadas) { arkadaslar.removeAll { $0.id == a.id }; Kasa.arkadaslar(arkadaslar) }
+    func sil(_ a: Arkadas) { arkadaslar.removeAll { $0.id == a.id }; let l = arkadaslar; Cekirdek.sira.async { Kasa.arkadaslar(l) } }
 
     private func yeni(_ y: Durum) {
+        if y.nesil != nesil { d.surum = y.surum; d.hazir = y.hazir; return }
         let once = d.asama
         d = y
         guard y.asama == "izliyor", once != "izliyor" else { return }
@@ -140,7 +154,7 @@ struct Olcum { var kare = 0; var ms = 0; var mbit = 0.0; var toplamMb = 0; var d
         if Date().timeIntervalSince(a) >= Double(sure) * 60 { if bagli { sonlandir() } } else { Cekirdek.emir(.surdur) }
     }
 
-    private func sonlandir() { Cekirdek.emir(.bitir); Cekirdek.emir(.surdur); d.asama = "bos"; kapandi = true; alta = nil }
+    private func sonlandir() { nesil += 1; Cekirdek.emir(.bitir); Cekirdek.emir(.surdur); d.asama = "bos"; kapandi = true; alta = nil }
     private func izniBirak() { if izin != .invalid { UIApplication.shared.endBackgroundTask(izin); izin = .invalid } }
 }
 

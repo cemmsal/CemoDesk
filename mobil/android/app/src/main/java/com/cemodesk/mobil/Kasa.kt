@@ -31,14 +31,25 @@ class Kasa(ctx: Context) {
         d.edit().putString(k, Base64.encodeToString(c.iv + c.doFinal(v), Base64.NO_WRAP)).commit()
     }
 
-    private fun al(k: String): ByteArray? = runCatching {
+    private fun al(k: String): ByteArray? = runCatching { oku(k) }.getOrNull()
+
+    private fun oku(k: String): ByteArray? {
         val b = Base64.decode(d.getString(k, null) ?: return null, Base64.NO_WRAP)
         val c = Cipher.getInstance(MOD).apply { init(Cipher.DECRYPT_MODE, anahtar(), GCMParameterSpec(128, b, 0, 12)); updateAAD(k.toByteArray()) }
-        c.doFinal(b, 12, b.size - 12)
-    }.getOrNull()
+        return c.doFinal(b, 12, b.size - 12)
+    }
 
-    /** Telefonun kimligi: karsi taraf seni bundan tanir. Okunamazsa yenisi uretilir, arkadaslarin yeniden onaylar. */
-    fun kimlik(): ByteArray = al("kimlik")?.takeIf { it.size == 32 } ?: Cekirdek.yeniAnahtar()!!.also { koy("kimlik", it) }
+    /** Telefonun kimligi: karsi taraf seni bundan tanir. Gecici bir okuma hatasinda eskisi ezilmez. */
+    fun kimlik(): ByteArray {
+        repeat(3) { i ->
+            if (i > 0) Thread.sleep(200)
+            val r = runCatching { oku("kimlik") }
+            r.getOrNull()?.let { if (it.size == 32) return it }
+            // Hic yok ya da bu telefonun anahtariyla acilmasi artik mumkun degil: yenisi, arkadaslar yeniden onaylar.
+            if (r.isSuccess || r.exceptionOrNull() is javax.crypto.AEADBadTagException) return Cekirdek.yeniAnahtar()!!.also { koy("kimlik", it) }
+        }
+        return Cekirdek.yeniAnahtar()!!
+    }
 
     fun arkadaslar(): List<Arkadas> = runCatching {
         val a = JSONArray(String(al("arkadaslar") ?: return emptyList()))

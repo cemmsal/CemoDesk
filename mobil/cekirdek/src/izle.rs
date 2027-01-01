@@ -29,6 +29,8 @@ pub struct Satir { pub kim: String, pub yazi: String, pub ben: bool }
 #[derive(Serialize, Clone, Default)]
 pub struct Durum {
     pub surum: u64,
+    /// `baglan`a verilen sayi: arayuz onceki baglantidan kalan haberi bundan ayirir.
+    pub nesil: u32,
     /// Ag hazir: numara aranabilir.
     pub hazir: bool,
     pub asama: Asama,
@@ -57,7 +59,13 @@ pub enum Hedef { Numara(String), Kisi(EndpointId), Oda(EndpointId) }
 enum Son { Bitti(String), Koptu(Hedef, Duration) }
 
 #[derive(Default)]
-struct Kuyruk { q: VecDeque<Video>, bekle: bool, yolda: VecDeque<(u32, u8)> }
+struct Kuyruk {
+    q: VecDeque<Video>,
+    bekle: bool,
+    /// Cozucudeki kareler: (yerel no, PC'nin sirasi, ekran). Yerel no oturumlar arasinda da artar.
+    yolda: VecDeque<(u32, u32, u8)>,
+    no: u32,
+}
 
 #[derive(Default)]
 pub struct Ic {
@@ -76,6 +84,9 @@ pub struct Ic {
     duraklat: AtomicBool,
     /// Alinan son kare; arka plandayken onayi bekletilir.
     son_gelen: AtomicU32,
+    son_onay: AtomicU32,
+    /// Goruntunun geldigi uc nokta; ag degisince ona da haber verilir.
+    hat: Mutex<Option<Endpoint>>,
     kalite: AtomicU32,
 }
 
@@ -132,15 +143,16 @@ impl Izleyici {
     }
 
     /// `hedef`: 9 haneli numara ya da kayitli kimlik. Yazim yanlissa false.
-    pub fn baglan(&self, hedef: &str, sifre: &str) -> bool {
+    pub fn baglan(&self, hedef: &str, sifre: &str, nesil: u32) -> bool {
         let h = match (code::parse(hedef), EndpointId::from_z32(hedef)) {
             (Some(c), _) => Hedef::Numara(c),
             (_, Ok(id)) => Hedef::Kisi(id),
             _ => return false,
         };
         self.bitir();
+        self.ic.duraklat.store(false, SeqCst);
         let (ic, ep, ad, sifre) = (self.ic.clone(), self.ep.clone(), kilit(&self.ad).clone(), sifre.to_string());
-        ic.guncelle(|d| *d = Durum { surum: d.surum, hazir: d.hazir, asama: Asama::Ariyor, ..Default::default() });
+        ic.guncelle(|d| *d = Durum { surum: d.surum, nesil, hazir: d.hazir, asama: Asama::Ariyor, ..Default::default() });
         *kilit(&self.is) = Some(self.rt.spawn(async move {
             let t = Instant::now();
             let ep = loop {
@@ -185,37 +197,45 @@ impl Izleyici {
                     continue;
                 }
                 k.bekle = false;
-                k.yolda.push_back((seq, mon));
+                k.no = k.no.wrapping_add(1);
+                let no = k.no;
+                k.yolda.push_back((no, seq, mon));
                 while k.yolda.len() > 64 {
                     k.yolda.pop_front();
                 }
                 drop(k);
-                return Some(al(seq, &d));
+                return Some(al(no, &d));
             }
             let kalan = son.checked_duration_since(Instant::now())?;
             k = self.ic.kare_var.wait_timeout(k, kalan).unwrap_or_else(|e| e.into_inner()).0;
         }
     }
 
-    /// Cozucu `seq`i bitirdi. Donen: ekrana konsun mu (odada eski nesil ve karartma gosterilmez).
-    pub fn cozuldu(&self, seq: u32) -> bool {
+    /// Cozucu `no`yu bitirdi. Donen: ekrana konsun mu (odada eski nesil ve karartma gosterilmez).
+    pub fn cozuldu(&self, no: u32) -> bool {
         let mut k = kilit(&self.ic.kare);
-        let mut mon = None;
-        while let Some(&(s, m)) = k.yolda.front() {
-            if s > seq { break }
-            if s == seq { mon = Some(m) }
-            k.yolda.pop_front();
-        }
+        // Eslesmeyen sonuc onceki cozucudendir ya da onceki baglantidandir: PC'ye onay gitmez.
+        let Some(i) = k.yolda.iter().position(|y| y.0 == no) else { return false };
+        let (_, seq, mon) = k.yolda[i];
+        k.yolda.drain(..=i);
         drop(k);
         self.ic.onayla(seq);
         self.ic.kareler.fetch_add(1, SeqCst);
         let d = kilit(&self.ic.st);
-        mon.is_some() && (!d.oda || (!d.gizli && mon.map(u32::from) == Some(self.ic.nesil.load(SeqCst))))
+        !d.oda || (!d.gizli && mon as u32 == self.ic.nesil.load(SeqCst))
     }
 
     /// Cozucu yeni acildi ya da bozuldu: tam kare iste.
     pub fn yeni_cozucu(&self) {
-        kilit(&self.ic.kare).bekle = true;
+        let mut k = kilit(&self.ic.kare);
+        k.bekle = true;
+        // Eski cozucudekiler kayboldu; onaylanmazsa PC onlari bekler.
+        let son = k.yolda.back().map(|y| y.1);
+        k.yolda.clear();
+        drop(k);
+        if let Some(s) = son {
+            self.ic.onayla(s);
+        }
         self.ic.yolla(ToHost::Refresh);
     }
 
@@ -223,8 +243,8 @@ impl Izleyici {
     pub fn duraklat(&self, evet: bool) {
         self.ic.duraklat.store(evet, SeqCst);
         if !evet {
-            self.ic.yolla(ToHost::Ack(self.ic.son_gelen.load(SeqCst)));
             self.yeni_cozucu();
+            self.ic.onayla(self.ic.son_gelen.load(SeqCst));
         }
     }
 
@@ -258,7 +278,7 @@ impl Izleyici {
 
     /// Wi-Fi'dan mobil internete gecildi.
     pub fn ag_degisti(&self) {
-        if let Some(e) = self.ep.get().cloned() {
+        for e in self.ep.get().cloned().into_iter().chain(kilit(&self.ic.hat).clone()) {
             self.rt.spawn(async move { e.network_change().await });
         }
     }
@@ -281,6 +301,7 @@ impl Ic {
     fn onayla(&self, seq: u32) {
         // Arka planda onaylar bekletilir: PC birkac kareden sonra durur, internet harcanmaz (bkz. `uyku`).
         if !self.duraklat.load(SeqCst) {
+            self.son_onay.store(seq, SeqCst);
             self.yolla(ToHost::Ack(seq));
         }
     }
@@ -315,6 +336,7 @@ struct Kapat(Arc<Ic>, Connection);
 impl Drop for Kapat {
     fn drop(&mut self) {
         *kilit(&self.0.tx) = None;
+        *kilit(&self.0.hat) = None;
         let mut k = kilit(&self.0.kare);
         k.q.clear();
         k.yolda.clear();
@@ -335,7 +357,7 @@ async fn oturum(ic: &Arc<Ic>, ep: &Endpoint, hedef: &Hedef, ad: &str, sifre: &st
     let l = fast::knock(ep, id, if oda { ROOM_ALPN } else { ALPN }, h, false, || if !geri {
         ic.guncelle(|d| (d.asama, d.oda) = (Asama::Onay, oda));
     }).await?;
-    let Line { conn, mut tx, mut rx, ep: _ep } = match l {
+    let Line { conn, mut tx, mut rx, ep: hat } = match l {
         Ok(l) => l,
         Err(neden) => return Ok(Son::Bitti(neden)),
     };
@@ -347,7 +369,10 @@ async fn oturum(ic: &Arc<Ic>, ep: &Endpoint, hedef: &Hedef, ad: &str, sifre: &st
     };
     let (itx, mut irx) = mpsc::unbounded_channel();
     *kilit(&ic.tx) = Some(itx.clone());
+    *kilit(&ic.hat) = Some(hat.0.clone());
     *kilit(&ic.masraf) = Cost::default();
+    ic.son_gelen.store(0, SeqCst);
+    ic.son_onay.store(0, SeqCst);
     ic.guncelle(|d| {
         (d.asama, d.ad, d.oda, d.ses, d.ekranlar, d.gizli) = (Asama::Izliyor, isim, oda, ses, ekranlar, false);
         d.kimlik = if oda { String::new() } else { id.to_z32() };
@@ -443,7 +468,10 @@ async fn oturum(ic: &Arc<Ic>, ep: &Endpoint, hedef: &Hedef, ad: &str, sifre: &st
         loop {
             tokio::time::sleep(Duration::from_secs(5)).await;
             if ic.duraklat.load(SeqCst) {
-                let _ = itx.send(ToHost::Ack(ic.son_gelen.load(SeqCst)));
+                // Her seferinde tek kare: hepsi onaylansa PC yeniden 14 kare yollardi.
+                let n = ic.son_gelen.load(SeqCst).min(ic.son_onay.load(SeqCst).saturating_add(1));
+                ic.son_onay.store(n, SeqCst);
+                let _ = itx.send(ToHost::Ack(n));
             }
         }
         #[allow(unreachable_code)]
@@ -483,7 +511,25 @@ mod tests {
     #[test]
     fn bad_targets_are_refused() {
         let i = Izleyici::new(yeni_anahtar(), "Deniz", "telefon").unwrap();
-        assert!(!i.baglan("12345", "") && !i.baglan("abc", ""));
+        assert!(!i.baglan("12345", "", 1) && !i.baglan("abc", "", 1));
         assert!(i.durum(u64::MAX, Duration::ZERO).contains("\"asama\":\"bos\""));
+    }
+
+    /// Onceki cozucunun gec kalan sonucu yeni karelere dokunmaz.
+    #[test]
+    fn late_results_are_ignored() {
+        let i = Izleyici::new(yeni_anahtar(), "a", "b").unwrap();
+        let koy = |seq| kilit(&i.ic.kare).q.push_back((0, seq, vec![0, 0, 1, 0x65]));
+        let al = || i.kare(Duration::ZERO, |no, _| no).unwrap();
+        koy(500);
+        let eski = al();
+        i.yeni_cozucu();
+        koy(1);
+        koy(2);
+        let (bir, iki) = (al(), al());
+        assert!(!i.cozuldu(eski));
+        assert_eq!(kilit(&i.ic.kare).yolda.len(), 2);
+        assert!(i.cozuldu(bir) && i.cozuldu(iki) && !i.cozuldu(iki));
+        assert_eq!(i.olcum().kare, 2);
     }
 }

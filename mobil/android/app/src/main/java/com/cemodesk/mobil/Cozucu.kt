@@ -27,6 +27,7 @@ class Cozucu(private val yuzey: Surface, private val boyut: (Int, Int) -> Unit) 
     private fun oturum() {
         val c = MediaCodec.createDecoderByType("video/avc")
         var besle: Thread? = null
+        val bozuk = AtomicBoolean()
         try {
             val yetenek = c.codecInfo.getCapabilitiesForType("video/avc")
             val f = MediaFormat.createVideoFormat("video/avc", 1920, 1080).apply {
@@ -46,7 +47,6 @@ class Cozucu(private val yuzey: Surface, private val boyut: (Int, Int) -> Unit) 
             c.configure(f, yuzey, null, 0)
             c.start()
             Cekirdek.emir(Cekirdek.YENI_COZUCU, 0)
-            val bozuk = AtomicBoolean()
             besle = thread(name = "besleyici") {
                 Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY)
                 runCatching {
@@ -79,9 +79,10 @@ class Cozucu(private val yuzey: Surface, private val boyut: (Int, Int) -> Unit) 
                 }
                 c.releaseOutputBuffer(i, goster)
             }
-            bozuk.set(true)
         } finally {
-            besle?.join(500)
+            // Besleyici tamponu birakmadan cozucu kapatilmaz; en gec 0,2 saniyede cikar.
+            bozuk.set(true)
+            besle?.join()
             runCatching { c.stop() }
             c.release()
         }

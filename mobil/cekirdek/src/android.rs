@@ -35,9 +35,9 @@ pub extern "system" fn Java_com_cemodesk_mobil_Cekirdek_kur(mut env: JNIEnv, _o:
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_cemodesk_mobil_Cekirdek_baglan(mut env: JNIEnv, _o: JObject, hedef: JString, sifre: JString) -> jboolean {
+pub extern "system" fn Java_com_cemodesk_mobil_Cekirdek_baglan(mut env: JNIEnv, _o: JObject, hedef: JString, sifre: JString, nesil: jint) -> jboolean {
     let (h, s) = (metin(&mut env, &hedef), metin(&mut env, &sifre));
-    IZ.get().is_some_and(|i| i.baglan(&h, &s)) as jboolean
+    IZ.get().is_some_and(|i| i.baglan(&h, &s, nesil as u32)) as jboolean
 }
 
 #[unsafe(no_mangle)]

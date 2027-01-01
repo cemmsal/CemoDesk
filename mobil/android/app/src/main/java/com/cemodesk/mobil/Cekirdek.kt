@@ -18,7 +18,7 @@ object Cekirdek {
     external fun hazirla(ctx: Context)
     external fun yeniAnahtar(): ByteArray?
     external fun kur(anahtar: ByteArray, takma: String, cihaz: String): Boolean
-    external fun baglan(hedef: String, sifre: String): Boolean
+    external fun baglan(hedef: String, sifre: String, nesil: Int): Boolean
     external fun durum(surum: Long, ms: Int): String
     external fun kare(tampon: ByteBuffer, ms: Int): Long
     external fun cozuldu(seq: Long): Boolean

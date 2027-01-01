@@ -33,7 +33,7 @@ struct Izle: View {
                     .frame(width: gw * buyut, height: gh * buyut)
                     .position(x: en / 2 + kay.width, y: gy + gh / 2 + kay.height)
                 dokunmaAlani(altta, gw, gh)
-                perde.frame(width: en, height: gh).offset(y: gy).allowsHitTesting(false)
+                perde.frame(width: en, height: altta ? gh : boy).offset(y: altta ? gy : 0).allowsHitTesting(false)
                 if yatay { yatayMenu(en, boy, k) } else { dikeyMenu(en, boy, k, gh) }
             }
             .frame(width: en, height: boy).clipped().ignoresSafeArea()
