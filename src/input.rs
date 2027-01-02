@@ -1,13 +1,22 @@
 //! Uzaktan gelen fare/klavyeyi bu PC'de uygular. Yalnizca kontrol izni varken cagrilir.
 use crate::{capture::Monitor, proto::ToHost};
-use std::{collections::HashSet, sync::Mutex, time::{Duration, Instant}};
+use std::{collections::{HashMap, HashSet}, sync::Mutex, time::{Duration, Instant}};
 use windows::Win32::UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*};
 
 #[derive(Default)]
 pub struct Injector {
     keys: HashSet<(u16, u16, bool)>,
     buttons: HashSet<u8>,
+    /// Her tusun son basildigi ya da birakildigi an.
+    edge: HashMap<Id, Instant>,
 }
+
+/// Telefon tusa basip ayni anda birakir. Oyunlar klavyeye her karede bir bakar, bu kadar kisa basisi kacirir.
+const HOLD: Duration = Duration::from_millis(40);
+/// Ayni tusa yeniden basmadan once: arada birakildigi da gorulsun.
+const GAP: Duration = Duration::from_millis(25);
+/// Bundan uzun yazi tus tus degil, dogrudan harf olarak yazilir.
+const TYPED: usize = 32;
 
 /// (fare mi, vk ya da dugme, tarama kodu, ek tus)
 type Id = (bool, u16, u16, bool);
@@ -78,8 +87,77 @@ fn send(id: Id, i: INPUT, down: bool) -> bool {
     true
 }
 
+/// Kisa yaziyi gercek tuslara cevirir: oyunlar ve bazi programlar yalnizca basilan tusu gorur, harf olarak geleni almaz.
+/// Klavyede dogrudan karsiligi olmayan harfler metin olarak kalir.
+pub fn typed(t: &str) -> Vec<ToHost> {
+    let held = |k: VIRTUAL_KEY| unsafe { GetAsyncKeyState(k.0 as i32) } < 0;
+    // PC'nin basindaki kisi Ctrl ya da Shift'e basiyorsa harf kisayola donusmesin.
+    if t.chars().count() > TYPED || [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN].into_iter().any(held) {
+        return vec![ToHost::Text(t.into())];
+    }
+    let (caps, layout) = unsafe { (GetKeyState(VK_CAPITAL.0 as i32) & 1 == 1, GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), None))) };
+    let mut out = vec![];
+    for c in t.chars() {
+        let key = match c { '\n' => Some((0x0D, 0x1C, false)), '\t' => Some((0x09, 0x0F, false)), _ => (c == ' ' || c.is_alphanumeric() && !(caps && c.is_alphabetic())).then(|| {
+            let mut u = [0; 2];
+            let &mut [u] = c.encode_utf16(&mut u) else { return None };
+            let k = unsafe { VkKeyScanExW(u, layout) };
+            let (vk, shift) = (k as u16 & 0xFF, k >> 8);
+            let scan = unsafe { MapVirtualKeyExW(vk as u32, MAPVK_VK_TO_VSC, Some(layout)) } as u16;
+            (k != -1 && matches!(shift, 0 | 1) && scan != 0).then_some((vk, scan, shift == 1))
+        }).flatten() };
+        match key {
+            Some((vk, scan, shift)) => {
+                let s = |down| ToHost::Key { vk: 0x10, scan: 0x2A, ext: false, down };
+                let k = |down| ToHost::Key { vk, scan, ext: false, down };
+                out.extend(shift.then(|| s(true)).into_iter().chain([k(true), k(false)]).chain(shift.then(|| s(false))));
+            }
+            None => match out.last_mut() {
+                Some(ToHost::Text(t)) => t.push(c),
+                _ => out.push(ToHost::Text(c.into())),
+            },
+        }
+    }
+    out
+}
+
+/// Yazinin gittigi pencere.
+pub fn target() -> isize {
+    if cfg!(test) { 0 } else { unsafe { GetForegroundWindow() }.0 as isize }
+}
+/// Yazmaya baslanan pencere hala onde mi, PC'nin basindaki kisi kisayol tusuna basmiyor mu?
+pub fn still(aim: isize) -> bool {
+    cfg!(test) || aim != 0 && target() == aim && ![VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN].into_iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)
+}
+
 impl Injector {
+    fn id(m: &ToHost) -> Option<(Id, bool)> {
+        match *m {
+            ToHost::Key { vk, scan, ext, down } => Some(((false, if scan != 0 { 0 } else { vk }, scan, ext), down)),
+            ToHost::Button { button, down } => Some(((true, button as u16, 0, false), down)),
+            _ => None,
+        }
+    }
+
+    /// Bu olay ne kadar bekletilmeli? Gercek klavye ve farede neredeyse hep sifirdir.
+    pub fn early(&self, m: &ToHost) -> Duration {
+        let Some((id, down)) = Self::id(m) else { return Duration::ZERO };
+        let on = if id.0 { self.buttons.contains(&(id.1 as u8)) } else { self.keys.contains(&(id.1, id.2, id.3)) };
+        match self.edge.get(&id) {
+            Some(t) if on != down => (if down { GAP } else { HOLD }).saturating_sub(t.elapsed()),
+            _ => Duration::ZERO,
+        }
+    }
+
     pub fn apply(&mut self, m: &ToHost, mon: &Monitor) {
+        if let Some((id, _)) = Self::id(m) {
+            if self.edge.len() >= 64 {
+                self.edge.retain(|_, t| t.elapsed() < HOLD);
+            }
+            if self.edge.len() < 256 {
+                self.edge.insert(id, Instant::now());
+            }
+        }
         match *m {
             ToHost::MouseMove { x, y } => {
                 let v = unsafe {
@@ -146,6 +224,15 @@ impl Injector {
             if self.keys.len() >= 64 {
                 return;
             }
+            // Ctrl+Shift+Esc: Windows, Gorev Yoneticisi'ni yonetici olarak acar ve uzaktaki fareyi ona sokmaz;
+            // onde yonetici penceresi varken tuslari hic almaz. Kendimiz acinca ikisi de olmaz.
+            if (scan, vk) == (1, 0) || (scan, vk) == (0, 0x1B) {
+                let on = |v: &[u16], s: &[u16]| self.keys.iter().any(|k| if k.1 != 0 { s.contains(&k.1) } else { v.contains(&k.0) });
+                if on(&[0x11, 0xA2, 0xA3], &[0x1D]) && on(&[0x10, 0xA0, 0xA1], &[0x2A, 0x36]) && !on(&[0x12, 0xA4, 0xA5, 0x5B, 0x5C], &[0x38, 0x5B, 0x5C]) {
+                    crate::sys::task_manager();
+                    return;
+                }
+            }
         } else if !self.keys.remove(&(vk, scan, ext)) {
             return;
         }
@@ -207,6 +294,57 @@ mod tests {
         assert!(j.ctrl() && !STUCK.lock().unwrap().iter().any(|x| x.0 == id));
         j.release_all();
         assert!(!j.ctrl());
+    }
+
+    #[test]
+    fn task_manager_is_opened_not_typed() {
+        let n = || crate::sys::TASKS.load(std::sync::atomic::Ordering::SeqCst);
+        let was = n();
+        // Once tarama kodlariyla (PC), sonra yalnizca sanal kodlarla.
+        for k in [[(0x11, 0x1D), (0x10, 0x2A), (0x1B, 1)], [(0x11, 0), (0x10, 0), (0x1B, 0)]] {
+            let mut j = Injector::default();
+            k.iter().for_each(|k| j.key(k.0, k.1, false, true));
+            assert_eq!(j.keys.len(), 2, "Esc ayrica yazildi");
+            k.iter().rev().for_each(|k| j.key(k.0, k.1, false, false));
+            assert!(j.keys.is_empty());
+        }
+        assert_eq!(n(), was + 2);
+        // Yalnizca Ctrl+Esc ya da Esc siradan tustur.
+        let mut j = Injector::default();
+        j.key(0x1B, 1, false, true);
+        j.key(0x1B, 1, false, false);
+        j.key(0x11, 0x1D, false, true);
+        j.key(0x1B, 1, false, true);
+        assert!(j.keys.len() == 2 && n() == was + 2);
+    }
+
+    /// Telefonun "bas ve birak"i oyunun gorebilecegi kadar surer; gercek klavye hic bekletilmez.
+    #[test]
+    fn quick_taps_are_long_enough_to_be_seen() {
+        let m = Monitor { x: 0, y: 0, w: 1920, h: 1080, handle: 0, id: 0 };
+        for f in [|down| ToHost::Key { vk: 0x71, scan: 0x3C, ext: false, down }, |down| ToHost::Button { button: 0, down }] {
+            let mut j = Injector::default();
+            assert!(j.early(&f(true)).is_zero());
+            j.apply(&f(true), &m);
+            let w = j.early(&f(false));
+            assert!(w > Duration::from_millis(25) && w <= HOLD, "{w:?}");
+            assert!(j.early(&f(true)).is_zero(), "basili tutma tekrarlari beklemez");
+            std::thread::sleep(HOLD);
+            assert!(j.early(&f(false)).is_zero());
+            j.apply(&f(false), &m);
+            assert!(!j.early(&f(true)).is_zero() && j.early(&ToHost::MouseMove { x: 0, y: 0 }).is_zero());
+        }
+    }
+
+    #[test]
+    fn short_text_becomes_real_keys() {
+        let l = typed("12\n");
+        let t = l.iter().map(|m| match m { ToHost::Key { vk, scan, down, .. } => format!("{vk:x}:{scan}{}", if *down { '+' } else { '-' }), ToHost::Text(t) => format!("{t:?}"), _ => unreachable!() }).collect::<Vec<_>>();
+        // Kullanici o an Shift'e basiyorsa yazi oldugu gibi kalir.
+        assert!(t == ["31:2+", "31:2-", "32:3+", "32:3-", "d:28+", "d:28-"] || t == ["\"12\\n\""], "{t:?}");
+        assert!(matches!(&typed("€😀")[..], [ToHost::Text(t)] if t == "€😀"));
+        assert!(matches!(&typed(&"1".repeat(TYPED + 1))[..], [ToHost::Text(_)]));
+        assert!(typed("").is_empty() || matches!(&typed("")[..], [ToHost::Text(_)]));
     }
 
     #[test]

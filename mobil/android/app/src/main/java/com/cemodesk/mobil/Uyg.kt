@@ -68,6 +68,9 @@ object Uyg {
     var rehber by mutableStateOf(true)
     /** Her "Hareketleri goster"de artar: yazi zaten acikken de bastan baslasin. */
     var goster by mutableIntStateOf(0)
+    /** Baska uygulamada yeni bir yazi kopyalanip donuldu: klavyenin ustunde hemen gorunsun. */
+    var taze by mutableStateOf(false)
+    private var panoAni = -1L
     /** Arkadasi cekince ne olacagini anlatan satir; ilk cekisten sonra cikmaz. */
     var ipucu by mutableStateOf(true)
 
@@ -168,6 +171,15 @@ object Uyg {
         val n = d.panoNo
         komut(Cekirdek.KOPYALA, 0)
         el.postDelayed({ if (d.panoNo == n && kontrolde) soyle("Bilgisayarda seçili yazı bulunamadı", 3000) }, 2500)
+    }
+    /** Yazinin kendisi okunmaz, yalnizca ne zaman kopyalandigina bakilir. Pencere one gelince cagrilir. */
+    fun panoBak() {
+        val p = runCatching { ctx.getSystemService(android.content.ClipboardManager::class.java).primaryClipDescription }.getOrNull()
+        if (p == null) { taze = false; panoAni = 0; return }
+        if (p.timestamp == panoAni) return
+        // Uygulama acilmadan once kopyalanan eskidir, onerilmez.
+        taze = panoAni >= 0 && p.label != "CemoDesk" && (p.hasMimeType("text/*"))
+        panoAni = p.timestamp
     }
     private fun panoGeldi() {
         val s = Cekirdek.panoAl()

@@ -308,7 +308,7 @@ fun klavyeAc(k: Kumanda): () -> Unit = { k.eylem = false; if (Uyg.d.yazar) k.alt
 fun yapistirici(k: Kumanda): () -> Unit {
     val c = LocalContext.current
     return {
-        k.eylem = false
+        k.eylem = false; Uyg.taze = false
         val s = runCatching { c.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(c)?.toString() }.getOrNull().orEmpty().replace("\r\n", "\n")
         if (s.isBlank()) Uyg.soyle("Telefonda kopyalanmış yazı yok")
         else if (!Uyg.d.pano && !Uyg.d.yazar) Uyg.soyle("Yapıştırmak için bilgisayardaki CemoDesk'i güncellemek gerekiyor", 4000)
@@ -346,6 +346,7 @@ fun Serit(k: Kumanda, m: Modifier = Modifier, uzun: Boolean = false) {
     val r = LocalRenk.current
     Row(m.fillMaxWidth().background(r.kart).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), Arrangement.spacedBy(6.dp)) {
+            if (Uyg.taze) Box(Modifier.height(44.dp).clip(RoundedCornerShape(14.dp)).background(r.mavi).clickable(role = Role.Button, onClick = yapistirici(k)).padding(horizontal = 14.dp), Alignment.Center) { Yazi("Telefondan yapıştır", boy = 15.sp, renk = Color.White, kalin = FontWeight.SemiBold, satir = 1) }
             Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(r.yumusak).clickable(role = Role.Button) { k.kisayol = true }.semantics { contentDescription = "Kısayollar" }, Alignment.Center) { Ikon(Simge.eylem, 20.dp, r.simge) }
             repeat(3) { TutTusu(it, k, Modifier) }
             val gen = Modifier.widthIn(min = 48.dp)
@@ -441,7 +442,7 @@ fun ColumnScope.Istek() {
 @Composable
 private fun Perde(kapat: () -> Unit) = Box(Modifier.fillMaxSize().background(Color(0x73080B12)).pointerInput(Unit) { detectTapGestures { kapat() } })
 
-private val KISAYOLLAR = listOf(Triple("Kopyala", "C", Simge.kopyala), Triple("Yapıştır", "V", Simge.yapistir), Triple("Kes", "X", Simge.kes), Triple("Geri al", "Z", Simge.gerial), Triple("Yinele", "Y", Simge.yinele))
+private val KISAYOLLAR = listOf(Triple("Kopyala", "C", Simge.kopyala), Triple("PC'dekini yapıştır", "V", Simge.yapistir), Triple("Kes", "X", Simge.kes), Triple("Geri al", "Z", Simge.gerial), Triple("Yinele", "Y", Simge.yinele))
 
 /** Acilan pencereler; en ustte cizilir. */
 @Composable
@@ -451,15 +452,16 @@ fun BoxScope.KontrolPencereleri(k: Kumanda, yatay: Boolean) {
         Perde { k.kisayol = false }
         val s = RoundedCornerShape(24.dp)
         Column(Modifier.align(if (yatay) Alignment.Center else Alignment.BottomStart).imePadding().padding(start = 12.dp, bottom = if (yatay) 0.dp else 64.dp).width(248.dp).clip(s).background(r.kart).border(1.dp, r.cizgi, s).verticalScroll(rememberScrollState()).padding(8.dp)) {
+            // Once telefondaki: telefonda kopyalayip "Yapistir" diyen bunu bekler.
+            val telefondan = yapistirici(k)
+            Row(Modifier.fillMaxWidth().height(46.dp).clip(RoundedCornerShape(16.dp)).clickable(role = Role.Button) { k.kisayol = false; telefondan() }.padding(horizontal = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                Ikon(Simge.yapistir, 21.dp, r.simge); Yazi("Telefondan yapıştır", satir = 1)
+            }
+            Cizgi()
             KISAYOLLAR.forEachIndexed { i, (ad, h, yol) ->
                 Row(Modifier.fillMaxWidth().height(46.dp).clip(RoundedCornerShape(16.dp)).clickable(role = Role.Button) { k.kisayol = false; komut(Cekirdek.KISAYOL, 3 + i); Uyg.soyle(ad) }.padding(horizontal = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                     Ikon(yol, 21.dp, r.simge); Yazi(ad, Modifier.weight(1f), satir = 1); Yazi("Ctrl $h", boy = 13.sp, renk = r.soluk)
                 }
-            }
-            Cizgi()
-            val telefondan = yapistirici(k)
-            Row(Modifier.fillMaxWidth().height(46.dp).clip(RoundedCornerShape(16.dp)).clickable(role = Role.Button) { k.kisayol = false; telefondan() }.padding(horizontal = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                Ikon(Simge.yapistir, 21.dp, r.simge); Yazi("Telefondan yapıştır", satir = 1)
             }
         }
     }

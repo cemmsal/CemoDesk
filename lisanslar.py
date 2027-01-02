@@ -9,7 +9,7 @@ pk = {(p['name'], 'v' + p['version']): p for p in json.loads(run('metadata', '--
 texts, missing = {}, []
 for k in sorted(used):
     p = pk[k]
-    if p['name'] == 'cemotex': continue
+    if p['name'] == 'cemodesk': continue
     d = Path(p['manifest_path']).parent
     fs = [f for f in d.rglob('*') if f.is_file() and len(f.relative_to(d).parts) <= 4 and re.match(r'(licen[sc]e|copying|copyright|notice|ofl|ufl)', f.name, re.I) and f.suffix.lower() not in ('.rs', '.py', '.html')]
     if not fs: missing.append(f"{p['name']} {p['version']} ({p['license']}) {p['repository'] or ''}")

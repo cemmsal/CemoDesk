@@ -11,8 +11,8 @@ android {
         applicationId = "com.cemodesk.mobil"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.3.0"
+        versionCode = 5
+        versionName = "0.3.1"
         ndk { abiFilters += "arm64-v8a" }
     }
     buildTypes {

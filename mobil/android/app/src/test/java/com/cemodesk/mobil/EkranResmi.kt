@@ -137,7 +137,7 @@ class KontrolResmi : Taban() {
     }
     @Test fun klavye() { cek("24-klavye", sende.copy(tutulan = 1), kontrolde = true) { basYazi("Klavye") }; c.onNodeWithText("Esc").performTouchInput { click() }; ilerle(); org.junit.Assert.assertTrue("$giden", "14:4" in giden) }
     @Test fun klavyeEski() { cek("24b-klavye-eski", sende.copy(yazar = false), kontrolde = true) { basYazi("Klavye") }; c.onNodeWithText("güncellemek", substring = true).assertExists() }
-    @Test fun kisayol() { cek("25-kisayol", sende, kontrolde = true) { basYazi("Klavye"); bas("Kısayollar") }; basYazi("Kopyala"); org.junit.Assert.assertTrue("$giden", "16:3" in giden) }
+    @Test fun kisayol() { cek("25-kisayol", sende, kontrolde = true) { basYazi("Klavye"); bas("Kısayollar") }; c.onNodeWithText("PC'dekini yapıştır").assertExists(); basYazi("Kopyala"); org.junit.Assert.assertTrue("$giden", "16:3" in giden) }
     @Test fun tuslar() { cek("26-tuslar", sende, tema = 1, kontrolde = true) { basYazi("Tuşlar") }; basYazi("F5"); basYazi("Home"); basYazi("Ctrl"); org.junit.Assert.assertEquals(listOf("14:22", "14:13", "15:0"), giden) }
     @Test fun eylemler() { cek("27-eylemler", sende, kontrolde = true) { basYazi("Eylemler") }; basYazi("Görev Yöneticisi"); org.junit.Assert.assertEquals(listOf("16:1"), giden) }
     @Test fun yapistir() {
@@ -145,6 +145,13 @@ class KontrolResmi : Taban() {
         cek("28-yapistir", sende.copy(pano = false), kontrolde = true) { basYazi("Eylemler"); basYazi("Telefondan yapıştır") }
         org.junit.Assert.assertEquals(emptyList<String>(), giden)
         basYazi("Yaz"); org.junit.Assert.assertEquals(listOf("yapistir:toplantı saat 15.00'te\nsalon 2"), giden)
+    }
+    /** Baska uygulamada kopyalayip donunce yapistirma klavyenin ustunde bir dokunusluktur; once ne yazilacagi gosterilir. */
+    @Test fun tazeKopya() {
+        RuntimeEnvironment.getApplication().getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("", "123 456"))
+        cek("25b-taze", sende, kontrolde = true) { Uyg.taze = true; basYazi("Klavye") }
+        basYazi("Telefondan yapıştır"); org.junit.Assert.assertFalse(Uyg.taze)
+        basYazi("Yaz"); org.junit.Assert.assertEquals(listOf("yapistir:123 456"), giden)
     }
     @Test fun izinBekliyor() = cek("29-izin", izliyor.copy(istenir = true, istek = "bekliyor"), kontrolde = true)
     @Test fun izinRet() { cek("30-ret", izliyor.copy(istenir = true, istek = "ret"), tema = 1, kontrolde = true); basYazi("Yeniden iste"); org.junit.Assert.assertEquals(listOf("18:1", "10:0"), giden) }

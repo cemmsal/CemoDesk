@@ -6,11 +6,13 @@ BAĞLANMA
 1. İkiniz de CemoDesk.exe'yi açın. Kurulum yok. İkinizde de 0.12 ya da yenisi olmalı, eski sürümlerle bağlanamaz.
 2. Ekranı paylaşacak kişi, sağda yazan 9 haneli numarayı söyler.
 3. Bağlanacak kişi numarayı yazıp "Bağlan"a basar.
-   Şifre de yazdıysa önce karşıdakinin adı gösterilir. "Evet, bağlan" demeden şifre gönderilmez.
+   Şifre kutusu isteğe bağlıdır: arkadaşın şifre verdiyse yaz, onay beklemeden bağlanırsın. Vermediyse boş bırak.
+   Şifre yazdıysan önce karşıdakinin adı gösterilir. "Evet, bağlan" demeden şifre gönderilmez.
    Adı karşıdaki kendisi yazar, beklediğin kişi değilse vazgeç.
    Bunun için numaranı bilen kişi, sen kabul etmeden takma adını ve bilgisayar adını görebilir.
 4. Paylaşan kişinin ekranında onay penceresi çıkar: "Sadece görsün" ya da "Görsün ve kontrol etsin". Kararı o verir.
 Bir kez bağlandığın kişi "Arkadaşların" listesine eklenir, sonra numara gerekmez.
+Arkadaşının adını değiştirmek için adının yanındaki ayar simgesine, sonra kaleme bas. Yalnızca senin listende değişir.
 Sık bağlandığının yanındaki yıldıza bas, Favoriler sekmesinde görünür. 8 arkadaştan sonra arama kutusu çıkar.
 
 KAPATMA
@@ -78,8 +80,9 @@ TELEFONDAN KONTROL (deneme)
 - "Fare yüzeyi"nde parmağını gezdirirsin, dokununca tıklar. İki parmakla kaydırır, iki parmakla dokununca sağ tıklar.
   "Dokun" seçiliyken görüntünün neresine dokunursan orası tıklanır, basılı tutunca sağ tıklar.
 - Klavyenin üstünde Ctrl, Shift, Alt, Win, Esc, Tab ve oklar var. Ctrl, Shift ve Alt bir sonraki tuşa kadar basılı kalır.
+- Telefonda kopyaladığın yazı ya da kod için "Telefondan yapıştır"a bas. "PC'dekini yapıştır" (Ctrl V) bilgisayarın kendi kopyaladığını yapıştırır.
 - "Eylemler"de Görev Yöneticisi, masaüstü, pencere değiştirme, telefondan yapıştırma ve telefona kopyalama var.
-- Telefondan yazı yazmak için bilgisayarda 0.16.2 ya da yenisi olmalı. Ctrl + Alt + Del gönderilemez.
+- Telefondan yazı yazmak için bilgisayarda 0.16.2 ya da yenisi olmalı. Oyunlarda tuşların görülmesi için 1.1 önerilir. Ctrl + Alt + Del gönderilemez.
 
 SESLİ KONUŞMA (odada)
 - Mikrofonun her odada kapalı başlar, yalnızca sen açabilirsin. Mikrofon simgesine bas, konuş.
@@ -93,7 +96,10 @@ SESLİ KONUŞMA (odada)
   kamerasını kapatabilir, ama kimsenin kamerasını açamaz. Kapattığında kameranın ışığı da sönmeli.
 - Sesi nereden duyacağını seçebilirsin: Ayarlar > "Ses ve mikrofon" ya da mikrofonun yanındaki ok. Kulaklık, hoparlör ya da monitör olabilir.
   Arkadaşlarının konuşması ve izlediğin bilgisayarın sesi oradan gelir, diğer programların değişmez. Seçtiğin cihazı çıkarırsan ses başka yerden çıkmaz, susar; takınca geri gelir. Mikrofon da öyle.
-- Kulaklık önerilir. Hoparlör kullanıyorsan "Hoparlörden dinliyorum"u aç, yoksa arkadaşların kendi sesini duyabilir.
+- Ayarlar > "Ses ve mikrofon" > "Sesini temizle": yankıyı ve klavye, vantilatör gibi arka plan sesini azaltır. İkisi de açık gelir.
+  Kendi sesini geri duyuyorsan yankı karşıdaki kişinin hoparlöründendir: onda 1.1 ve "Yankıyı önle" açık olmalı. Kulaklık en iyisidir.
+- Mikrofonun ne zaman göndereceğini CemoDesk ayarlar. İstersen "Hassasiyeti kendim ayarlayayım"ı aç, çubuğu sesine göre getir.
+- Odadaki herkes birini "Kendim için sustur" ile yalnızca kendisi için susturabilir. Oda sahibi ayrıca "Herkes için sustur" diyebilir: o kişi, oda sahibi yeniden izin verene kadar konuşamaz.
 - Konuşmalar hiçbir yere kaydedilmez, "Son 1 dakikayı kaydet" videosuna da girmez.
 
 GÜNCELLEME

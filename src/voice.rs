@@ -1,6 +1,6 @@
 //! Sesli konusma: mikrofon -> Opus (tek kanal, 20 ms) -> oda sahibi -> digerleri. Herkes karistirmayi kendi yapar.
 //! Mikrofon her odada kapali baslar; yalnizca kisinin kendisi acabilir. Konusma hicbir yere kaydedilmez.
-use crate::audio::{self, Jitter, Piece};
+use crate::{audio::{self, Jitter, Piece}, clean::{self, Cleaner, STEP}};
 use anyhow::{Result, anyhow};
 use opusic_c::*;
 use std::{
@@ -21,8 +21,12 @@ const MAX_VOICES: usize = 12;
 pub static DEVICE: Mutex<String> = Mutex::new(String::new());
 /// 0: acik mikrofon, digerleri bu tusa basinca konusur.
 pub static KEY: AtomicU16 = AtomicU16::new(0);
-/// Hoparlorden dinliyor: baskasi konusurken mikrofon ancak belirgin sesle acilir.
-pub static SPEAKERS: AtomicBool = AtomicBool::new(false);
+/// Mikrofonun acilmasi icin gereken ses, LEVEL cubugunun yuzdesi olarak; 0: kendiliginden ayarlanir.
+pub static GATE: AtomicU8 = AtomicU8::new(0);
+/// Ben konusurken arkadaslarin sesi kisilsin.
+pub static DUCK: AtomicBool = AtomicBool::new(false);
+/// Mikrofondan gelen ses su an gonderilecek kadar yuksek mi? "Mikrofonu dene" de gosterir.
+pub static OPEN: AtomicBool = AtomicBool::new(false);
 /// Arkadaslarin sesi, yuzde.
 pub static VOLUME: AtomicU8 = AtomicU8::new(100);
 /// Mikrofonun son duzeyi (0..1000) ve son hatasi.
@@ -59,8 +63,9 @@ impl Gate {
     fn new() -> Self {
         Self { floor: 60.0, until: None, before: VecDeque::new() }
     }
-    /// Gonderilecek parcalar. `key`: tusla konusuyorsa tus basili mi.
-    fn take(&mut self, pcm: Vec<i16>, key: Option<bool>, far: f32, now: Instant) -> Vec<Vec<i16>> {
+    /// Gonderilecek parcalar. `key`: tusla konusuyorsa tus basili mi. `voice`: bu insan sesi mi (bilinmiyorsa None).
+    /// `min`: kisinin kendi sectigi esik; 0: kendiliginden.
+    fn take(&mut self, pcm: Vec<i16>, key: Option<bool>, voice: Option<bool>, min: f32, far: f32, now: Instant) -> Vec<Vec<i16>> {
         // Tusla konusurken sure payi yoktur: tus birakildigi an ses kesilir.
         if let Some(pressed) = key {
             self.until = None;
@@ -70,7 +75,11 @@ impl Gate {
         let v = rms(&pcm);
         // Ortam gurultusu: inerken hemen, cikarken yavas ogrenilir.
         self.floor = if v < self.floor { self.floor * 0.9 + v * 0.1 } else { (self.floor * 1.004 + 0.02).min(900.0) };
-        if v > (self.floor * 3.0).max(140.0).max(far * 0.6) {
+        // Klavye, fare ve kapi sesi yuksek olsa da konusma sayilmaz. Esigi kisi sectiyse yalnizca ona bakilir.
+        let enough = if min > 0.0 { v >= min } else {
+            v > (self.floor * 3.0).max(if voice.is_some() { 60.0 } else { 140.0 }) && voice != Some(false)
+        };
+        if enough && v > far * 0.6 {
             self.until = Some(now + Duration::from_millis(450));
         }
         if self.until.is_some_and(|t| t > now) {
@@ -87,9 +96,20 @@ impl Gate {
     }
 }
 
+/// Insan sesi 500-8000 arasidir; karekok olcer cubugu dogal hissettirir. 0..1
+fn scale(rms: f32) -> f32 {
+    (rms / 8000.0).min(1.0).sqrt()
+}
+
 struct Mic {
     enc: Encoder,
     gate: Gate,
+    clean: Cleaner,
+    /// Temizlenmeyi bekleyen yarim parca; temizlenmis ses ve 10 ms'lik parcalarin konusma olasiligi.
+    raw: Vec<i16>,
+    sure: VecDeque<Option<f32>>,
+    /// Arka arkaya kac parca konusmaya benziyor?
+    run: u8,
     pcm: Vec<i16>,
     seq: u32,
     key: Option<bool>,
@@ -98,24 +118,58 @@ impl Mic {
     fn new(seq: u32) -> Result<Self> {
         let mut enc = Encoder::new(Channels::Mono, SampleRate::Hz48000, Application::Voip).map_err(op)?;
         enc.set_bitrate(Bitrate::Value(28_000)).map_err(op)?;
-        Ok(Self { enc, gate: Gate::new(), pcm: vec![], seq, key: None })
+        Ok(Self { enc, gate: Gate::new(), clean: Cleaner::new(false, false), raw: vec![], sure: VecDeque::new(), run: 0, pcm: vec![], seq, key: None })
+    }
+    /// Mikrofondan gelen parca; hoparlorden cikan ses varsa once o verilir. Donen: gonderilmeye hazir paketler.
+    fn hear(&mut self, d: &[u16], speaker: &mut Option<clean::Speaker>) -> Result<Vec<Vec<u8>>> {
+        let echo = clean::ECHO.load(SeqCst);
+        if speaker.is_some() != echo {
+            *speaker = echo.then(clean::Speaker::start);
+        }
+        self.clean.set(echo, clean::NOISE.load(SeqCst));
+        let mut far = 0.0;
+        if let Some(s) = speaker {
+            self.clean.hear(&s.take());
+            // Hoparlor dinlenemiyorsa yanki silinemez: baskasi konusurken mikrofon ancak belirgin sesle acilir.
+            if !s.alive() && audible() {
+                far = guard(&FAR).0;
+            }
+        }
+        let key = match KEY.load(SeqCst) { 0 => None, k => Some(crate::sys::pressed(k)) };
+        self.feed(d, key, far)
     }
     /// `d`: 48 kHz tek kanal. Cikan paketler gonderilmeye hazirdir.
     fn feed(&mut self, d: &[u16], key: Option<bool>, far: f32) -> Result<Vec<Vec<u8>>> {
         // Tus basilmadan ya da konusma sekli degismeden onceki yarim parca gonderilmez.
         if std::mem::replace(&mut self.key, key) != key {
+            self.raw.clear();
             self.pcm.clear();
+            self.sure.clear();
+            self.run = 0;
             self.gate.before.clear();
             self.gate.until = None;
+            self.clean.forget();
         }
-        self.pcm.extend(d.iter().map(|s| *s as i16));
+        self.raw.extend(d.iter().map(|s| *s as i16));
+        while self.raw.len() >= STEP {
+            let mut one: Vec<i16> = self.raw.drain(..STEP).collect();
+            self.sure.push_back(self.clean.run(&mut one, self.raw.len() / STEP + 1));
+            self.pcm.extend(one);
+        }
+        let min = (GATE.load(SeqCst) as f32 / 100.0).powi(2) * 8000.0;
         let mut out = vec![];
         while self.pcm.len() >= FRAME {
             let one: Vec<i16> = self.pcm.drain(..FRAME).collect();
-            let v = rms(&one);
-            // Insan sesi 500-8000 arasidir; karekok olcer cubugu dogal hissettirir.
-            LEVEL.store(((v / 8000.0).min(1.0).sqrt() * 1000.0) as u32, SeqCst);
-            let send = self.gate.take(one, key, far, Instant::now());
+            let open = self.gate.until.is_some();
+            let mut voice = None;
+            for p in self.sure.drain(..(FRAME / STEP).min(self.sure.len())).flatten() {
+                self.run = if p > 0.5 { self.run.saturating_add(1) } else { 0 };
+                // Klavye tiklamasi bir iki parca konusma sanilabilir; baslamak icin ucu birden gerekir, surmek icin biri yeter.
+                voice = Some(voice == Some(true) || self.run >= 3 || open && p > 0.4);
+            }
+            LEVEL.store((scale(rms(&one)) * 1000.0) as u32, SeqCst);
+            let send = self.gate.take(one, key, voice, min, far, Instant::now());
+            OPEN.store(!send.is_empty(), SeqCst);
             // Susulan sure de sayilir ki karsi taraf boslugu kayip sanmasin.
             let base = self.seq.wrapping_sub(send.len().saturating_sub(1) as u32);
             for (i, p) in send.iter().enumerate() {
@@ -150,13 +204,15 @@ pub struct Voice {
     me: Weak<Voice>,
     started: (AtomicBool, AtomicBool),
     shut: AtomicBool,
+    /// Arkadaslarin sesinin o anki katsayisi: kisilip acilirken sicramasin.
+    soft: Mutex<f32>,
     out: Box<dyn Fn(Vec<u8>) + Send + Sync>,
 }
 
 impl Voice {
     /// `out`: mikrofonumdan cikan paket; `mic` acikken baska bir is parcaciginda cagrilir.
     pub fn new(out: impl Fn(Vec<u8>) + Send + Sync + 'static) -> Arc<Self> {
-        Arc::new_cyclic(|me| Self { mic: false.into(), turn: 0.into(), last: Default::default(), from: Default::default(), hush: Default::default(), me: me.clone(), started: (false.into(), false.into()), shut: false.into(), out: Box::new(out) })
+        Arc::new_cyclic(|me| Self { mic: false.into(), turn: 0.into(), last: Default::default(), from: Default::default(), hush: Default::default(), me: me.clone(), started: (false.into(), false.into()), shut: false.into(), soft: Mutex::new(1.0), out: Box::new(out) })
     }
     pub fn mic(&self) -> bool {
         self.mic.load(SeqCst)
@@ -239,7 +295,17 @@ impl Voice {
         }
         drop(all);
         let k = audio::gain(VOLUME.load(SeqCst));
-        let out = sum.map(|s| (s as f32 * k).clamp(-32768.0, 32767.0) as i16);
+        let mut soft = guard(&self.soft);
+        // 10 dB kisilir; 0,1 saniyede iner, 0,4 saniyede geri gelir.
+        let (from, goal) = (*soft, if DUCK.load(SeqCst) && self.live() { 0.32f32 } else { 1.0 });
+        *soft = goal.clamp(from - 0.14, from + 0.034);
+        let step = (*soft - from) / FRAME as f32;
+        let mut i = 0.0;
+        let out = sum.map(|s| {
+            i += 1.0;
+            (s as f32 * k * (from + step * i)).clamp(-32768.0, 32767.0) as i16
+        });
+        drop(soft);
         *far = if any { rms(&out).max(*far * 0.9) } else { *far * 0.9 };
         any.then_some(out)
     }
@@ -253,12 +319,11 @@ fn speak(me: &Weak<Voice>) {
         let turn = v.turn.load(SeqCst);
         if v.mic() && TRYING.load(SeqCst) == 0 {
             let on = || v.mic() && v.on() && v.turn.load(SeqCst) == turn && TRYING.load(SeqCst) == 0;
+            let mut speaker = None;
             let r = Mic::new(seq).and_then(|mut m| {
                 let r = audio::microphone(&on, |d| {
                     BROKEN.store(false, SeqCst); // ses geliyor: eski uyari kalmasin
-                    let key = match KEY.load(SeqCst) { 0 => None, k => Some(crate::sys::pressed(k)) };
-                    let far = if SPEAKERS.load(SeqCst) && audible() { guard(&FAR).0 } else { 0.0 };
-                    for p in m.feed(d, key, far)? {
+                    for p in m.hear(d, &mut speaker)? {
                         if !on() {
                             return Ok(());
                         }
@@ -272,6 +337,7 @@ fn speak(me: &Weak<Voice>) {
             });
             BROKEN.store(r.is_err(), SeqCst);
             LEVEL.store(0, SeqCst);
+            OPEN.store(false, SeqCst);
             if r.is_err() {
                 std::thread::sleep(Duration::from_millis(300)); // cihaz takili degilken bosuna yorulmasin
             }
@@ -296,7 +362,7 @@ fn listen(me: &Weak<Voice>) {
     }
 }
 
-/// Ayarlar'daki "Mikrofonu dene": yalnizca duzeyi olcer, hicbir yere gondermez.
+/// Ayarlar'daki "Mikrofonu dene": temizligi ve esigi gercekteki gibi isletir ama hicbir yere gondermez.
 pub struct Probe(Arc<AtomicBool>);
 impl Probe {
     pub fn start() -> Self {
@@ -305,16 +371,17 @@ impl Probe {
         TRYING.fetch_add(1, SeqCst);
         std::thread::spawn(move || {
             crate::hw::com();
-            let mut m = Mic::new(0);
+            let (mut m, mut speaker) = (Mic::new(0), None);
             // Mikrofon cikarilip takilirsa ya da baskasi secilirse deneme surer.
             while !s.load(SeqCst) {
                 let r = audio::microphone(&|| !s.load(SeqCst), |d| {
                     BROKEN.store(false, SeqCst);
-                    if let Ok(m) = &mut m { m.feed(d, Some(false), 0.0)?; }
+                    if let Ok(m) = &mut m { m.hear(d, &mut speaker)?; }
                     Ok(())
                 });
                 BROKEN.store(r.is_err(), SeqCst);
                 LEVEL.store(0, SeqCst);
+                OPEN.store(false, SeqCst);
                 if r.is_err() {
                     std::thread::sleep(Duration::from_millis(300));
                 }
@@ -338,6 +405,26 @@ pub mod tests {
         (0..len).map(|i| ((i as f32 * hz * std::f32::consts::TAU / 48000.0).sin() * amp) as i16 as u16).collect()
     }
 
+    /// Tusa basmadan hemen once soylenen, temizleyicinin icinde bekliyor olsa da gitmez.
+    #[test]
+    fn nothing_from_before_the_key_is_sent() {
+        for (echo, noise) in [(false, false), (true, false), (false, true), (true, true)] {
+            let mut m = Mic::new(0).unwrap();
+            m.clean.set(echo, noise);
+            assert!(m.feed(&tone(FRAME * 20, 12000.0, 300.0), Some(false), 0.0).unwrap().is_empty());
+            let mut dec = Decoder::new(Channels::Mono, SampleRate::Hz48000).unwrap();
+            let mut tops = vec![];
+            for p in m.feed(&vec![0; FRAME * 6], Some(true), 0.0).unwrap() {
+                let mut pcm = vec![0u16; FRAME];
+                dec.decode_to_slice(&p[4..], &mut pcm, false).unwrap();
+                let top = pcm.iter().map(|s| (*s as i16).unsigned_abs()).max().unwrap();
+                tops.push(top);
+            }
+            println!("yanki {echo} gurultu {noise}: {tops:?}");
+            assert!(tops.iter().all(|t| *t < 60), "yanki {echo} gurultu {noise}: onceki ses sizdi {tops:?}");
+        }
+    }
+
     #[test]
     fn quiet_room_sends_nothing_and_words_start_whole() {
         let mut m = Mic::new(0).unwrap();
@@ -359,6 +446,41 @@ pub mod tests {
         let mut m = Mic::new(0).unwrap();
         assert!(m.feed(&tone(FRAME * 10, 2000.0, 200.0), None, 4000.0).unwrap().is_empty());
         assert!(!m.feed(&tone(FRAME * 10, 9000.0, 200.0), None, 4000.0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn keyboard_is_not_speech_and_own_threshold_wins() {
+        let now = Instant::now();
+        let loud = || vec![4000i16; FRAME];
+        let mut g = Gate::new();
+        assert!(g.take(loud(), None, Some(false), 0.0, 0.0, now).is_empty(), "klavye sesi gonderildi");
+        assert!(!g.take(loud(), None, Some(true), 0.0, 0.0, now).is_empty());
+        // Kisi esigi kendisi sectiyse: yalnizca ne kadar yuksek oldugu onemli.
+        let mut g = Gate::new();
+        assert!(g.take(loud(), None, Some(true), 5000.0, 0.0, now).is_empty());
+        assert!(!g.take(loud(), None, Some(false), 3000.0, 0.0, now).is_empty());
+        // Yanki silinemiyorsa hoparlordeki sesten belirgin yuksek olmali.
+        let mut g = Gate::new();
+        assert!(g.take(loud(), None, Some(true), 3000.0, 9000.0, now).is_empty());
+    }
+
+    #[test]
+    fn echo_never_leaves_but_speech_does() {
+        use crate::clean::tests::{echo, pcm, speech};
+        const S: usize = 48000;
+        let far = speech(S * 8, 120.0, 11);
+        let me: Vec<f32> = speech(S * 8, 210.0, 77).into_iter().enumerate().map(|(i, s)| if i > S * 6 { s } else { 0.0 }).collect();
+        let mic = pcm(&echo(&far, 60).iter().zip(&me).map(|(a, b)| a + b).collect::<Vec<_>>());
+        let mut m = Mic::new(0).unwrap();
+        m.clean.set(true, true);
+        let mut sent = [0; 8];
+        for (i, (d, f)) in mic.chunks(STEP).zip(pcm(&far).chunks(STEP)).enumerate() {
+            m.clean.hear(f);
+            let d: Vec<u16> = d.iter().map(|s| *s as u16).collect();
+            sent[i / 100] += m.feed(&d, None, 0.0).unwrap().len();
+        }
+        assert_eq!(sent[1..6], [0; 5], "yanki gonderildi: {sent:?}");
+        assert!(sent[6] + sent[7] > 40, "konusma kesildi: {sent:?}");
     }
 
     #[test]

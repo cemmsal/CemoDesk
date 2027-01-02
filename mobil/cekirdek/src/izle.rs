@@ -495,9 +495,11 @@ impl Izleyici {
         std::mem::take(&mut kilit(&self.ic.pano).1)
     }
     /// Telefondaki yazi: ortak pano aciksa oradan yapistirilir, degilse harf harf yazilir.
+    /// Kod gibi kisa yazi her zaman yazilir: oyunlarin kutulari Ctrl+V'yi tanimaz.
     pub fn yapistir(&self, s: &str) {
         self.ic.tutulan();
-        if kilit(&self.ic.st).pano {
+        let (pano, yazar) = { let d = kilit(&self.ic.st); (d.pano, d.yazar) };
+        if pano && !(yazar && s.chars().count() <= 32 && !s.contains('\n')) {
             let mut n = s.len().min(crate::clip::MAX_TEXT);
             while !s.is_char_boundary(n) { n -= 1 }
             self.ic.girdi([ToHost::Clip(s[..n].into())]);

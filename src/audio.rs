@@ -277,6 +277,39 @@ pub fn microphone(on: &impl Fn() -> bool, mut out: impl FnMut(&[u16]) -> Result<
     Ok(())
 }
 
+/// Secilen hoparlorden su an cikan her sey, CemoDesk'inki dahil, tek kanal. Yalnizca yankiyi silmek icindir.
+/// Secim ya da Windows'un varsayilani degisince biter.
+pub fn speaker(on: &impl Fn() -> bool, mut out: impl FnMut(&[u16])) -> Result<()> {
+    let want = self::out();
+    let d = pick(&want, eRender, eConsole)?;
+    let same = std::cell::RefCell::new(Same { want, id: id_of(&d)?, at: Instant::now() });
+    unsafe {
+        let fl = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+        let c: IAudioClient = d.Activate(CLSCTX_ALL, None)?;
+        c.Initialize(AUDCLNT_SHAREMODE_SHARED, fl | AUDCLNT_STREAMFLAGS_LOOPBACK, 1_000_000, 0, &format(1), None)?;
+        // Hicbir program ses calmiyorken Windows bu yoldan hic veri vermez ve zamanlama kayar: sessizlik calinir.
+        let still: IAudioClient = d.Activate(CLSCTX_ALL, None)?;
+        still.Initialize(AUDCLNT_SHAREMODE_SHARED, fl, 1_000_000, 0, &format(1), None)?;
+        let (ren, size) = (still.GetService::<IAudioRenderClient>()?, still.GetBufferSize()?);
+        let fill = || -> Result<()> {
+            let n = size - still.GetCurrentPadding()?;
+            if n > 0 {
+                ren.GetBuffer(n)?;
+                ren.ReleaseBuffer(n, AUDCLNT_BUFFERFLAGS_SILENT.0 as u32)?;
+            }
+            Ok(())
+        };
+        fill()?;
+        still.Start()?;
+        let r = pump(&c, 1, &|| on() && fill().is_ok() && same.borrow_mut().ok().unwrap_or(false), |d| {
+            out(d);
+            Ok(false)
+        });
+        let _ = still.Stop();
+        r.map(|_| ())
+    }
+}
+
 /// Karisimi hoparlore verir. `fill` false donerse o an sessizdir.
 pub fn render(on: &impl Fn() -> bool, fill: impl FnMut(&mut [u16]) -> bool) -> Result<()> {
     let (want, began) = (out(), std::cell::Cell::new(false));
@@ -554,6 +587,24 @@ mod tests {
             println!("  kendi sesimiz: eski yolda {with:.2}, yeni yolda {without:?}");
             assert!(with > 1.0, "deneme sesi yakalanmadi, test bir sey gostermiyor");
             assert!(without.unwrap() < with / 20.0);
+        });
+    }
+
+    /// Yankiyi silmek icin hoparlorden cikan ses surekli okunur: hicbir sey calmasa da saniyede 48000 ornek gelir.
+    #[test]
+    #[ignore]
+    fn speaker_is_heard_without_gaps() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+        let (on, n) = (AtomicBool::new(true), AtomicUsize::new(0));
+        std::thread::scope(|s| {
+            s.spawn(|| { crate::hw::com(); super::speaker(&|| on.load(SeqCst), |d: &[u16]| { n.fetch_add(d.len(), SeqCst); }).unwrap() });
+            std::thread::sleep(Duration::from_millis(1500));
+            let (a, t) = (n.load(SeqCst), Instant::now());
+            std::thread::sleep(Duration::from_secs(4));
+            let r = (n.load(SeqCst) - a) as f32 / t.elapsed().as_secs_f32();
+            on.store(false, SeqCst);
+            println!("saniyede {r:.0} ornek");
+            assert!((47000.0..49000.0).contains(&r));
         });
     }
 

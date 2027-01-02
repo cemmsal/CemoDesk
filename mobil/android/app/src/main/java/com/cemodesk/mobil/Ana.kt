@@ -59,6 +59,8 @@ class Ana : ComponentActivity() {
 
     override fun onStart() { super.onStart(); Uyg.onde() }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) Uyg.panoBak() }
+
     override fun onStop() { super.onStop(); if (isFinishing) Uyg.bitir() else Uyg.arkada() }
 
     /** Izlerken ekran sonmez; menuler gizliyken telefonun cubuklari da gizlenir. */

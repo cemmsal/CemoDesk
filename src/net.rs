@@ -186,6 +186,7 @@ pub struct HostSession {
     pub id: EndpointId,
     pub conn: Connection,
     pub control: Arc<AtomicBool>,
+    hold: Arc<Hold>,
     pub share_clip: Arc<AtomicBool>,
     pub sound: Arc<AtomicBool>,
     /// Ekranimi kaydedebilir. Kisiye "hep izin ver" denmediyse kapali baslar.
@@ -253,7 +254,25 @@ impl Ask {
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum Asked { #[default] No, Waiting, Refused(Instant) }
 
+/// Uygulanmayi bekleyen fare ve tuslar. Izin kapatilinca sirada ne varsa gecersizdir, hemen yeniden acilsa bile.
+#[derive(Default)]
+pub struct Hold {
+    /// Izin her kapatildiginda artar; girdi, alindigi andaki sayiyla siraya girer.
+    era: AtomicUsize,
+    /// Sirada bekleyen "hepsini birak" sayisi: varken beklemeden ilerlenir.
+    hurry: AtomicUsize,
+    bell: tokio::sync::Notify,
+}
+
 impl HostSession {
+    /// Kontrol izni yalnizca buradan kapatilir.
+    pub fn set_control(&self, on: bool) {
+        self.control.store(on, SeqCst);
+        if !on {
+            self.hold.era.fetch_add(1, SeqCst);
+            self.hold.bell.notify_one();
+        }
+    }
     /// Kayit istegine cevap.
     pub fn answer(&self, yes: bool) {
         if self.ask.finish(yes) && yes {
@@ -581,6 +600,18 @@ impl Shared {
             c.request_repaint();
         }
     }
+    /// Yeni kare icin tek cizim: `repaint` her cagriyi iki kez cizdirir.
+    pub fn show(&self) {
+        if let Some(c) = self.ctx.get() {
+            c.request_repaint_after(Duration::from_nanos(1));
+        }
+    }
+    /// Karsidan gelen kucuk haberler (fare yeri, sure, ses): art arda gelenler ve sonraki kare birlikte cizilir.
+    pub fn soon(&self) {
+        if let Some(c) = self.ctx.get() {
+            c.request_repaint_after(Duration::from_millis(6));
+        }
+    }
     /// Gorev cubugu simgesi yanip soner; pencere one gecmez, oyun kuculmez.
     pub fn nudge(&self) {
         crate::tray::surface(true);
@@ -822,7 +853,7 @@ async fn host(sh: &Arc<Shared>, door: &Connection, seat: crate::safe::Seat) -> R
             grant = grant.cap(now);
             grant.record &= now.record == Rec::Allow;
         }
-        let control = Arc::new(AtomicBool::new(grant.control));
+        let (control, hold) = (Arc::new(AtomicBool::new(grant.control)), Arc::new(Hold::default()));
         let share_clip = Arc::new(AtomicBool::new(grant.clip));
         let (record, ask, ask_control) = (Arc::new(AtomicBool::new(grant.record)), Arc::new(Ask::default()), Arc::new(Ask::default()));
         let sound = Arc::new(AtomicBool::new(grant.sound));
@@ -831,11 +862,11 @@ async fn host(sh: &Arc<Shared>, door: &Connection, seat: crate::safe::Seat) -> R
             move || a.load(SeqCst) && b.load(SeqCst) && !end.load(SeqCst) && c.close_reason().is_none()
         };
         let desk = Desk::new(sh, conn, caps, name.clone(), zid.clone(), clip.clone(), clip_ok.clone());
-        s.host = Some(HostSession { desk: desk.clone(), talk: talk.clone(), say: say.clone(), name: name.clone(), id, conn: conn.clone(), control: control.clone(), share_clip: share_clip.clone(), sound: sound.clone(), record: record.clone(), ask: ask.clone(), ask_control: ask_control.clone(), ended: ended.clone(), #[cfg(test)] clip: clip.clone() });
-        Some((control, share_clip, sound, record, ask, ask_control, desk, clip_ok))
+        s.host = Some(HostSession { desk: desk.clone(), talk: talk.clone(), say: say.clone(), name: name.clone(), id, conn: conn.clone(), control: control.clone(), hold: hold.clone(), share_clip: share_clip.clone(), sound: sound.clone(), record: record.clone(), ask: ask.clone(), ask_control: ask_control.clone(), ended: ended.clone(), #[cfg(test)] clip: clip.clone() });
+        Some((control, hold, share_clip, sound, record, ask, ask_control, desk, clip_ok))
         }
     };
-    let Some((control, share_clip, sound, record, ask, ask_control, desk, clip_ok)) = session else {
+    let Some((control, hold, share_clip, sound, record, ask, ask_control, desk, clip_ok)) = session else {
         return reject(&mut tx, conn, "Karşı taraf bağlantını kabul etmiyor.").await;
     };
     sh.repaint();
@@ -1032,24 +1063,93 @@ async fn host(sh: &Arc<Shared>, door: &Connection, seat: crate::safe::Seat) -> R
             }
         }
     };
-    let input = async {
-        let (mut inj, mut pace) = (Injector::default(), Pace::new());
-        let (mut marks, mut quick, mut line, mut last_ask, mut last_want) = (None, Pace::quick(), vec![], None, None);
+    let (htx, mut hrx) = mpsc::channel::<(usize, Option<isize>, ToHost)>(256);
+    let hands = async {
+        let mut inj = Injector::default();
         let mut tick = tokio::time::interval(Duration::from_millis(50));
+        let (mut last, mut pasted) = (hold.era.load(SeqCst), None::<Instant>);
         loop {
-            let m = tokio::select! {
-                m = mrx.recv() => m.ok_or_else(|| anyhow!("bitti"))?,
-                _ = tick.tick() => {
-                    if !control.load(SeqCst) {
-                        inj.release_all(); // izin kaldirilinca basili tus kalmasin
-                    }
-                    crate::input::retry();
+            let m: Option<(usize, Option<isize>, ToHost)> = tokio::select! {
+                m = hrx.recv() => Some(m.ok_or_else(|| anyhow!("bitti"))?),
+                _ = hold.bell.notified() => None,
+                _ = tick.tick() => None,
+            };
+            // Izin kaldirilinca basili tus kalmasin; kapatilip hemen acilsa da.
+            if std::mem::replace(&mut last, hold.era.load(SeqCst)) != last || !control.load(SeqCst) {
+                inj.release_all();
+            }
+            let Some((era, aim, m)) = m else {
+                crate::input::retry();
+                continue;
+            };
+            let stale = || !control.load(SeqCst) || hold.era.load(SeqCst) != era;
+            let list = match m {
+                // Ekran ve izin durumuna bakilmaz.
+                ToHost::ReleaseAll => {
+                    hold.hurry.fetch_sub(1, SeqCst);
+                    inj.release_all();
                     continue;
                 }
+                // Siradaki Ctrl+V'den once panoda olur, onceki Ctrl+V'den sonra degisir.
+                ToHost::Clip(t) => {
+                    // Programlar yapistirmayi biraz sonra yapar: onceki Ctrl+V eski metni alabilsin.
+                    if let Some(t) = pasted.take() {
+                        tokio::time::sleep(Duration::from_millis(150).saturating_sub(t.elapsed())).await;
+                    }
+                    let (c, ok) = (clip.clone(), clip_ok.clone());
+                    let mut job = tokio::task::spawn_blocking(move || c.receive(t, ok));
+                    loop {
+                        tokio::select! {
+                            r = &mut job => { let _ = r?; break }
+                            _ = hold.bell.notified() => if stale() { inj.release_all() }, // pano mesgulken de tus basili kalmasin
+                        }
+                    }
+                    continue;
+                }
+                _ if stale() => continue,
+                ToHost::Text(t) => crate::input::typed(&t),
+                m => vec![m],
             };
+            for m in list {
+                // Sira uzadiysa ya da "hepsini birak" bekliyorsa oyalanilmaz.
+                loop {
+                    let wait = inj.early(&m);
+                    if wait.is_zero() || stale() || hold.hurry.load(SeqCst) > 0 || hrx.len() > 128 {
+                        break;
+                    }
+                    tokio::select! { _ = tokio::time::sleep(wait) => {} _ = hold.bell.notified() => {} }
+                }
+                // Yazarken izin kapandi ya da baska pencereye gecildi: kalani yazilmaz (sifre sohbete gitmesin).
+                if stale() || aim.is_some_and(|a| matches!(m, ToHost::Key { down: true, .. } | ToHost::Text(_)) && !crate::input::still(a)) {
+                    inj.release_all();
+                    break;
+                }
+                if matches!(m, ToHost::Button { .. } | ToHost::Key { .. } | ToHost::Wheel { .. } | ToHost::Text(_)) {
+                    used.store(true, SeqCst);
+                }
+                // Kopyalama olabilecek islemler: tiklama, PrintScreen ya da Ctrl+C / Ctrl+X / Ctrl+Insert.
+                if matches!(m, ToHost::Button { .. } | ToHost::Key { vk: 0x2C, .. }) || matches!(m, ToHost::Key { vk: 0x43 | 0x58 | 0x2D, .. } if inj.ctrl()) {
+                    *last_input.lock().unwrap() = Some(Instant::now());
+                }
+                if matches!(m, ToHost::Key { vk: 0x56, down: true, .. } if inj.ctrl()) || matches!(m, ToHost::Key { vk: 0x2D, down: true, .. }) {
+                    pasted = Some(Instant::now());
+                }
+                match capture::monitors().get(flow.monitor.load(SeqCst) as usize) {
+                    Some(mon) => inj.apply(&m, mon),
+                    None => inj.release_all(), // gosterilen monitor cikarildi
+                }
+            }
+        }
+        #[allow(unreachable_code)]
+        Ok::<_, anyhow::Error>(())
+    };
+    let input = async {
+        let mut pace = Pace::new();
+        let (mut marks, mut quick, mut line, mut last_ask, mut last_want) = (None, Pace::quick(), vec![], None, None);
+        loop {
+            let m = mrx.recv().await.ok_or_else(|| anyhow!("bitti"))?;
             match m {
                 ToHost::Ack(n) => flow.ack(n),
-                ToHost::ReleaseAll => inj.release_all(), // ekran ve izin durumuna bakilmaz
                 ToHost::Refresh => flow.refresh.store(true, SeqCst),
                 ToHost::Sound(b) => want_sound.store(b, SeqCst),
                 ToHost::Away(n) => nap(&away, &flow, n),
@@ -1098,24 +1198,24 @@ async fn host(sh: &Arc<Shared>, door: &Connection, seat: crate::safe::Seat) -> R
                         sh.nudge();
                     }
                 },
-                // Sirayla islenir: metin, ardindan gelen Ctrl+V'den once panoda olur.
-                ToHost::Clip(t) => {
-                    let (c, ok) = (clip.clone(), clip_ok.clone());
-                    let _ = tokio::task::spawn_blocking(move || c.receive(t, ok)).await?;
+                // Fare, tus ve pano ayri sirada: kisa bir basisin beklemesi goruntunun hesabini geciktirmesin.
+                m => {
+                    let era = hold.era.load(SeqCst);
+                    let go = match m {
+                        ToHost::ReleaseAll => {
+                            hold.hurry.fetch_add(1, SeqCst);
+                            hold.bell.notify_one();
+                            true
+                        }
+                        ToHost::Clip(_) => true,
+                        _ => control.load(SeqCst),
+                    };
+                    // Yapistirilan yazi, geldigi anda ondeki pencere icindir; tek tek yazilan harf ise hangi pencere ondeyse onundur.
+                    let aim = matches!(&m, ToHost::Text(t) if t.chars().nth(1).is_some()).then(crate::input::target);
+                    if go && htx.send((era, aim, m)).await.is_err() {
+                        bail!("bitti");
+                    }
                 }
-                m if control.load(SeqCst) => {
-                    if matches!(m, ToHost::Button { .. } | ToHost::Key { .. } | ToHost::Wheel { .. } | ToHost::Text(_)) {
-                        used.store(true, SeqCst);
-                    }
-                    // Kopyalama olabilecek islemler: tiklama, PrintScreen ya da Ctrl+C / Ctrl+X / Ctrl+Insert.
-                    if matches!(m, ToHost::Button { .. } | ToHost::Key { vk: 0x2C, .. }) || matches!(m, ToHost::Key { vk: 0x43 | 0x58 | 0x2D, .. } if inj.ctrl()) {
-                        *last_input.lock().unwrap() = Some(Instant::now());
-                    }
-                    if let Some(mon) = capture::monitors().get(flow.monitor.load(SeqCst) as usize) {
-                        inj.apply(&m, mon);
-                    }
-                }
-                _ => {}
             }
         }
         #[allow(unreachable_code)]
@@ -1126,6 +1226,7 @@ async fn host(sh: &Arc<Shared>, door: &Connection, seat: crate::safe::Seat) -> R
         r = status => r,
         r = reader => r,
         r = input => r,
+        r = hands => r,
         r = desk.clone().run() => r,
         _ = conn.closed() => Ok(()),
     };
@@ -1615,7 +1716,7 @@ pub fn decode(sh: &Shared, who: usize, frames: &std::sync::mpsc::Receiver<Video>
                 drop(f);
                 sh.frames.fetch_add(1, SeqCst);
                 if sh.front() {
-                    sh.repaint();
+                    sh.show();
                 }
             }
             Ok(false) => {}
@@ -1749,13 +1850,14 @@ async fn view_inner(sh: &Arc<Shared>, ep: &Endpoint, target: &Target, password: 
         let mut s = sh.lock();
         s.view_msg = None;
         // Listedeki kisi kendine baska birinin adini verse de senin bildigin adla gorunur.
+        let says = name.clone();
         let name = match s.known.get(&id.to_z32()) {
             Some(k) if !room && !crate::proto::same_nick(&k.name, &name) => k.name.clone(),
             _ => name,
         };
         // Oda tek kullanimlik: kisilere eklenmez.
         if !room {
-            s.connected_to = Some((name.clone(), id.to_z32(), Some(password.to_string()).filter(|p| !p.is_empty())));
+            s.connected_to = Some((says, id.to_z32(), Some(password.to_string()).filter(|p| !p.is_empty())));
         }
         // Sekme tam baglanirken kapatildi. Ayni kilit altinda: ya burada gorulur ya da kapatan bu baglantiyi bulur.
         if sh.over.load(SeqCst) {
@@ -1988,7 +2090,7 @@ async fn view_inner(sh: &Arc<Shared>, ep: &Endpoint, target: &Target, password: 
                 }
             }
             drop(s);
-            sh.repaint();
+            sh.soon();
         }
         #[allow(unreachable_code)]
         Ok::<_, anyhow::Error>(())
@@ -2260,7 +2362,7 @@ pub(crate) mod tests {
         assert_eq!(text(&hc), "", "izinsiz pano yazildi");
 
         // Ev sahibi kontrolu acar; sonra kapatinca basili tus birakilir.
-        h.lock().host.as_ref().unwrap().control.store(true, SeqCst);
+        h.lock().host.as_ref().unwrap().set_control(true);
         until("izin bildirimi", || v.lock().view.as_ref().unwrap().control).await;
         tx.send(key(true)).unwrap();
         until("tus", || INJECTED.load(SeqCst) == before + 1).await;
@@ -2296,7 +2398,7 @@ pub(crate) mod tests {
         tokio::time::sleep(Duration::from_millis(800)).await;
         assert_eq!(text(&vc), "uzaktan kopyalandi", "ev sahibinin kendi kopyasi sizdi");
         let before = INJECTED.load(SeqCst) - 1;
-        h.lock().host.as_ref().unwrap().control.store(false, SeqCst);
+        h.lock().host.as_ref().unwrap().set_control(false);
         until("tus birakma", || INJECTED.load(SeqCst) == before + 2).await;
 
         let (f0, b0) = (v.frames.load(SeqCst), v.bytes.load(SeqCst));
@@ -2796,8 +2898,32 @@ pub(crate) mod tests {
         until("yeniden istek", waits).await;
         answer(true);
         until("kontrol geldi", || mine() && want() == Asked::No).await;
+        // Kuyruktaki tuslar: izin kapatilip hemen acilsa bile eskiler uygulanmaz.
+        let text = || v.lock().view.as_ref().unwrap().tx.send(ToHost::Text("1".repeat(32))).unwrap();
+        let typed = || crate::input::INJECTED.load(SeqCst);
+        for _ in 0..6 { text(); }
+        until("yazmaya basladi", || typed() > 2).await;
+        {
+            let s = h.lock();
+            let x = s.host.as_ref().unwrap();
+            x.set_control(false);
+            x.set_control(true);
+        }
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let n = typed();
+        assert!(n < 64, "{n}");
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert_eq!(typed(), n, "iptal edilen izinle yazmaya devam etti");
+        // "Hepsini birak" gelince sira beklemeden biter: 3 x 32 harf normalde 6 sn surer.
+        for _ in 0..3 { text(); }
+        v.lock().view.as_ref().unwrap().tx.send(ToHost::ReleaseAll).unwrap();
+        let t0 = Instant::now();
+        until("hepsi yazildi", || typed() >= n + 3).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let all = typed() - n;
+        assert!((all == 3 || all >= 3 * 64) && t0.elapsed() < Duration::from_secs(2), "{all} {:?}", t0.elapsed());
         // Geri alinir; sonra izin Yetkiler'den kapatilir, istek hic sorulmaz.
-        h.lock().host.as_ref().unwrap().control.store(false, SeqCst);
+        h.lock().host.as_ref().unwrap().set_control(false);
         until("geri alindi", || !mine()).await;
         tokio::time::sleep(Duration::from_secs(10)).await;
         h.set_known([(ve.id().to_z32(), Known { name: "Misafir".into(), perm: Perm::default(), pass: None })].into());
@@ -2860,7 +2986,7 @@ pub(crate) mod tests {
         *a.used.lock().unwrap() = Some(Instant::now()); // az once kullanilmis olsa da
         assert!(!a.clip_wanted());
         // Tus yalnizca gonderildigi bilgisayara gider: fare izni birinde kapaliyken otekine dokunmaz.
-        h2.lock().host.as_ref().unwrap().control.store(false, SeqCst);
+        h2.lock().host.as_ref().unwrap().set_control(false);
         until("yalnizca ikincinin izni kalkti", || !b.lock().view.as_ref().unwrap().control).await;
         assert!(a.lock().view.as_ref().unwrap().control);
 
@@ -2971,23 +3097,24 @@ pub(crate) mod tests {
         to.write_all(b"\n").unwrap();
         until("yolladi", || has("YOLLANDI")).await;
         tokio::time::sleep(Duration::from_millis(700)).await;
-        // konum 1, tiklama 2, teker 1, uc harf 6, Esc 2, Ctrl+C 4, Ctrl+A 4, tek "a" 2
-        assert_eq!(INJECTED.load(SeqCst), 22);
+        // konum 1, tiklama 2, teker 1, uc harf 6, Esc 2, Ctrl+C 4, Ctrl+A 4, tek "a" 2; buyuk harf gercek tusla yazilirsa Shift 2
+        let n = INJECTED.load(SeqCst);
+        assert!(n == 22 || n == 24, "{n}");
         to.write_all(b"\n").unwrap();
         until("surukledi", || has("SURUKLENDI")).await;
         // tik 2, bas 1, oynat 1, birak 1, Ctrl+C 4
-        until("surukleme geldi", || INJECTED.load(SeqCst) == 31).await;
+        until("surukleme geldi", || INJECTED.load(SeqCst) == n + 9).await;
         let clip = h.lock().host.as_ref().unwrap().clip.clone();
         *clip.fake.lock().unwrap() = (1, "karşıdan".into());
         to.write_all(b"\n").unwrap();
         until("pano gitti geldi", || has("YAPISTI")).await;
-        until("yapistirdi", || INJECTED.load(SeqCst) == 35).await;
+        until("yapistirdi", || INJECTED.load(SeqCst) == n + 13).await;
         assert_eq!(clip.fake.lock().unwrap().1, "telefondan\nçok satır");
         // Istemeden kopyalanan telefona alinmaz; bunu telefon tarafi denetler.
         to.write_all(b"\n").unwrap();
         until("alta atildi", || has("ALTTA")).await;
         tokio::time::sleep(Duration::from_millis(700)).await;
-        assert_eq!(INJECTED.load(SeqCst), 37, "basili dugme birakilmadi ya da arka plandan girdi geldi");
+        assert_eq!(INJECTED.load(SeqCst), n + 15, "basili dugme birakilmadi ya da arka plandan girdi geldi");
         to.write_all(b"\n").unwrap();
         until("ayrildi", || h.lock().host.is_none()).await;
         assert!(c.wait().unwrap().success());

@@ -1,6 +1,6 @@
 [package]
 name = "cemodesk"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2024"
 default-run = "cemodesk"
 
@@ -13,12 +13,15 @@ anyhow = "1.0.105"
 argon2 = "0.6.0"
 bytes = "1.12.2"
 png = "0.18"
-eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "clipboard"] }
 n0-future = "0.3.2"
 iroh = "1.7"
 openh264 = "0.9"
 openh264-sys2 = "0.9"
 opusic-c = "1.6.1"
+# Mikrofon temizligi: yanki onleme (WebRTC AEC3) ve gurultu temizleme (RNNoise), ikisi de saf Rust.
+sonora = "0.3.0"
+nnnoiseless = { version = "0.5.2", default-features = false }
 postcard = { version = "1.2.0", features = ["use-std"] }
 rand = "0.10.5"
 raw-window-handle = "0.6.2"

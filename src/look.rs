@@ -86,7 +86,7 @@ pub fn segment(ui: &mut Ui, on: &mut u8, labels: &[(&str, &str)]) -> bool {
     let was = *on;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        let w = (ui.available_width() - 6.0 * (labels.len() - 1) as f32) / labels.len() as f32;
+        let w = (ui.available_width().min(ui.max_rect().width()) - 6.0 * (labels.len() - 1) as f32) / labels.len() as f32;
         for (n, (i, label)) in labels.iter().enumerate() {
             let kind = if *on == n as u8 { Kind::Main } else { Kind::Soft };
             let r = styled(ui, kind, |ui| {
@@ -172,6 +172,7 @@ pub mod ikon {
     pub const GRID_VIEW: &str = "\u{e9b0}";
     pub const MONITORING: &str = "\u{f190}";
     pub const FRONT_HAND: &str = "\u{e769}";
+    pub const EDIT: &str = "\u{f097}";
     pub const ADD_REACTION: &str = "\u{e1d3}";
     pub const THUMB_UP: &str = "\u{f577}";
     pub const FAVORITE: &str = "\u{e87e}";
@@ -521,9 +522,28 @@ pub fn wide_ico(ui: &mut Ui, i: &str, label: &str, kind: Kind, enabled: bool) ->
     ui.add_enabled_ui(enabled, |ui| styled(ui, kind, |ui| ui.add_sized(size, face(i, label, 16.0)))).inner.on_hover_cursor(CursorIcon::PointingHand)
 }
 
+/// Yazinin yaninda duran kucuk duzenle dugmesi.
+pub fn pencil(ui: &mut Ui, hint: &str) -> Response {
+    ui.add(Button::new(ico(ikon::EDIT, 18.0).color(DIM())).frame(false).min_size(vec2(28.0, 28.0))).on_hover_text(hint).on_hover_cursor(CursorIcon::PointingHand)
+}
+
 pub fn field(ui: &mut Ui, s: &mut String, hint: &str, width: f32) -> Response {
     ui.add(TextEdit::singleline(s).hint_text(RichText::new(hint).color(DIM())).font(FontId::proportional(15.0))
         .margin(Margin::symmetric(12, 10)).desired_width(width))
+}
+
+/// Sifre kutusu ve yaninda goster/gizle.
+pub fn secret(ui: &mut Ui, s: &mut String, peek: &mut bool, hint: &str) -> Response {
+    ui.horizontal(|ui| {
+        let w = ui.available_width() - 48.0;
+        let r = ui.add(TextEdit::singleline(s).password(!*peek).hint_text(RichText::new(hint).color(DIM())).font(FontId::proportional(15.0))
+            .margin(Margin::symmetric(12, 10)).desired_width(w));
+        let eye = if *peek { (ikon::VISIBILITY_OFF, "Gizle") } else { (ikon::VISIBILITY, "Göster") };
+        if round(ui, eye.0, false, true, eye.1).clicked() {
+            *peek = !*peek;
+        }
+        r
+    }).inner
 }
 
 /// Ismin bas harfiyle renkli daire; renk koda baglidir, isim taklit edilse de degisir.

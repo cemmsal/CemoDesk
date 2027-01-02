@@ -58,6 +58,9 @@ struct Olcum { var kare = 0; var ms = 0; var mbit = 0.0; var toplamMb = 0; var d
     /// Arkadas listesi: 0 tumu, 1 favoriler.
     @AppStorage("liste") var liste = 0
     @AppStorage("tasarruf") var tasarruf = true
+    /// Baska uygulamada yeni bir yazi kopyalanip donuldu: klavyenin ustunde hemen gorunsun.
+    @Published var taze = false
+    private var panoSayi = UIPasteboard.general.changeCount
     /// Kontrol ekrani acik mi; ustte kisa sure gorunen bilgi.
     @Published fileprivate(set) var kontrolde = false
     @Published private(set) var bilgi = ""
@@ -177,6 +180,7 @@ struct Olcum { var kare = 0; var ms = 0; var mbit = 0.0; var toplamMb = 0; var d
         guard !s.isEmpty, kontrolde else { return }
         // Yalnizca bu telefonda kalir, baska Apple cihazlarina gitmez.
         UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: s]], options: [.localOnly: true])
+        (panoSayi, taze) = (UIPasteboard.general.changeCount, false)
         soyle("Seçili yazı telefonuna kopyalandı")
     }
 
@@ -260,6 +264,8 @@ struct Olcum { var kare = 0; var ms = 0; var mbit = 0.0; var toplamMb = 0; var d
 
     func onde() {
         izniBirak()
+        // Yazinin kendisi okunmaz, yalnizca degisip degismedigine bakilir; iPhone bunun icin izin sormaz.
+        if UIPasteboard.general.changeCount != panoSayi { panoSayi = UIPasteboard.general.changeCount; taze = UIPasteboard.general.hasStrings }
         if !deneme { Haber.sil() } // onceki calismadan kalan da silinir
         if bekleyen { kaydet() } else { oku() }
         guard let a = alta else { return }

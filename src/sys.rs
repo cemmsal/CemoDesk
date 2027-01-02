@@ -104,6 +104,62 @@ pub fn block_state() -> u8 {
     if secure_desktop() { 2 } else { input_blocked() as u8 }
 }
 
+#[cfg(test)]
+pub static TASKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Gorev Yoneticisi'ni yonetici izni istemeden acar: kontrol izni olan kisi onu kullanabilsin.
+/// Boyle acilinca yonetici yetkili programlari kapatamaz; CemoDesk yoneticiyse o da oyle acilir.
+#[cfg(test)]
+pub fn task_manager() {
+    TASKS.fetch_add(1, SeqCst);
+}
+#[cfg(not(test))]
+pub fn task_manager() {
+    use std::time::{Duration, Instant};
+    use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
+    static LAST: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+    let mut l = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if l.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
+        return; // tus basili tutulunca yeniden yeniden acilmasin
+    }
+    *l = Some(Instant::now());
+    drop(l);
+    std::thread::spawn(|| unsafe {
+        let mut b = [0u16; 260];
+        let n = GetSystemDirectoryW(Some(&mut b)) as usize;
+        if n == 0 || n >= b.len() {
+            return;
+        }
+        let dir = std::path::PathBuf::from(String::from_utf16_lossy(&b[..n]));
+        let mut c = std::process::Command::new(dir.join("Taskmgr.exe"));
+        if !elevated() {
+            c.env("__COMPAT_LAYER", "RunAsInvoker");
+        }
+        if c.current_dir(&dir).spawn().is_err() {
+            return;
+        }
+        // Oyunun ya da baska pencerenin arkasinda acilmasin.
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(100));
+            let Ok(h) = FindWindowW(w!("TaskManagerWindow"), None) else { continue };
+            if !IsWindowVisible(h).as_bool() {
+                continue;
+            }
+            if IsIconic(h).as_bool() {
+                let _ = ShowWindow(h, SW_RESTORE);
+            }
+            // "Her zaman ustte" secilmisse oyle kalsin.
+            if GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 == 0 {
+                for z in [HWND_TOPMOST, HWND_NOTOPMOST] {
+                    let _ = SetWindowPos(h, Some(z), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
+            }
+            let _ = SetForegroundWindow(h);
+            return;
+        }
+    });
+}
+
 /// Ondeki pencere yonetici yetkili ve biz degiliz: Windows fare/klavyemizi engeller.
 pub fn input_blocked() -> bool {
     if elevated() {

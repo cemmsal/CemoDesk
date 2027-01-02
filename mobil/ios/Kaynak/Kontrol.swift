@@ -307,6 +307,7 @@ extension Uyg {
     func yapistir(_ k: Kumanda) {
         guard UIPasteboard.general.hasStrings else { return soyle("Telefonda kopyalanmış yazı yok") }
         guard d.pano || d.yazar else { return soyle("Yapıştırmak için bilgisayardaki CemoDesk'i güncellemek gerekiyor", 4) }
+        taze = false
         // iPhone burada kendi iznini sorar; verilmezse yazi bos gelir.
         let s = (UIPasteboard.general.string ?? "").replacingOccurrences(of: "\r\n", with: "\n")
         if !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { k.yazi = s }
@@ -338,14 +339,15 @@ struct Bilgi: View {
 }
 
 private struct Kisayollar: View {
-    /// Verilirse telefondaki yaziyi yapistirmak da listededir.
-    var k: Kumanda?
-    private let l: [(String, String)] = [("Kopyala", "doc.on.doc"), ("Yapıştır", "doc.on.clipboard"), ("Kes", "scissors"), ("Geri al", "arrow.uturn.backward"), ("Yinele", "arrow.uturn.forward")]
+    var k: Kumanda
+    private let l: [(String, String)] = [("Kopyala", "doc.on.doc"), ("PC'dekini yapıştır", "doc.on.clipboard"), ("Kes", "scissors"), ("Geri al", "arrow.uturn.backward"), ("Yinele", "arrow.uturn.forward")]
     var body: some View {
+        // Once telefondaki: telefonda kopyalayip "Yapistir" diyen bunu bekler.
+        Button { Uyg.bu.yapistir(k) } label: { Label("Telefondan yapıştır", systemImage: "iphone") }
+        Divider()
         ForEach(Array(l.enumerated()), id: \.offset) { i, s in
             Button { Cekirdek.hemen(.kisayol, 3 + i); Uyg.bu.soyle(s.0) } label: { Label("\(s.0) (Ctrl \(["C", "V", "X", "Z", "Y"][i]))", systemImage: s.1) }
         }
-        if let k { Divider(); Button { Uyg.bu.yapistir(k) } label: { Label("Telefondan yapıştır", systemImage: "iphone") } }
     }
 }
 
@@ -354,6 +356,7 @@ private struct Kisayollar: View {
 /// Basili tutulan tuslar mavi durur, sonraki tusla birakilir.
 private struct TutTusu: View {
     var i: Int
+    var k: Kumanda
     var genis = false
     @EnvironmentObject private var u: Uyg
     @Environment(\.renk) private var r
@@ -364,7 +367,7 @@ private struct TutTusu: View {
                 .background(on ? r.mavi : r.yumusak, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(Basma()).accessibilityAddTraits(on ? .isSelected : [])
-        if i == 0 { b.contextMenu { Kisayollar() } } else { b }
+        if i == 0 { b.contextMenu { Kisayollar(k: k) } } else { b }
     }
 }
 
@@ -396,16 +399,24 @@ struct Serit: View {
     @ObservedObject var k: Kumanda
     var uzun = false
     static let boy: CGFloat = 56
+    @EnvironmentObject private var u: Uyg
     @Environment(\.renk) private var r
     var body: some View {
         HStack(spacing: 0) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
+                    if u.taze {
+                        Button { u.yapistir(k) } label: {
+                            Label("Telefondan yapıştır", systemImage: "iphone").font(.subheadline.weight(.semibold)).lineLimit(1).foregroundStyle(.white).padding(.horizontal, 14).frame(minHeight: 44)
+                                .background(r.mavi, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        }
+                        .buttonStyle(Basma())
+                    }
                     Menu { Kisayollar(k: k) } label: {
                         Image(systemName: "bolt").font(.subheadline.weight(.semibold)).foregroundStyle(r.simge).frame(width: 44, height: 44).background(r.yumusak, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
                     .accessibilityLabel("Kısayollar")
-                    ForEach(0..<3, id: \.self) { TutTusu(i: $0) }
+                    ForEach(0..<3, id: \.self) { TutTusu(i: $0, k: k) }
                     DuzTus(ad: "Win", n: Tus.win)
                     ForEach(genel.prefix(2)) { DuzTus(ad: $0.ad, n: $0.n) }
                     ForEach(oklar) { DuzTus(ad: $0.ad, n: $0.n, simge: $0.simge) }
@@ -442,7 +453,7 @@ private struct Tuslar: View {
                     Yuvarlak(ad: "Klavyeye geç", zemin: .clear, boy: 46, bas: { u.klavyeAc(k) }) { Image(systemName: "keyboard").foregroundColor(r.yazi) }
                     Yuvarlak(ad: "Tuşları kapat", zemin: .clear, boy: 46, bas: { k.alt = .yok }) { Image(systemName: "chevron.down").foregroundColor(r.yazi) }
                 }
-                HStack(spacing: 8) { ForEach(0..<3, id: \.self) { TutTusu(i: $0, genis: true) }; DuzTus(ad: "Win", n: Tus.win, genis: true) }
+                HStack(spacing: 8) { ForEach(0..<3, id: \.self) { TutTusu(i: $0, k: k, genis: true) }; DuzTus(ad: "Win", n: Tus.win, genis: true) }
                 Text("Ctrl, Shift ve Alt sonraki tuşa kadar basılı kalır. Yeniden dokunursan bırakılır.").font(.footnote).foregroundStyle(r.soluk).fixedSize(horizontal: false, vertical: true)
                 sira(Array(genel.prefix(4)))
                 sira(Array(genel.suffix(4)))
