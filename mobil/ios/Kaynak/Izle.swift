@@ -18,6 +18,7 @@ struct Izle: View {
     @State private var sonra: (() -> Void)?
     /// Hareketleri anlatan yazi: okunsun diye ilk dokunustan sonra biraz daha durur.
     @State private var dokunuldu = false
+    @State private var klavyeBoyu: CGFloat = 0
     private var bas: CGFloat { dolu ? 56 : 66 }
     private var r: Renk { dolu ? .koyu : tema }
 
@@ -52,6 +53,10 @@ struct Izle: View {
             s.p = sigdir(en, s.altta ? min(en / oran, (boy - s.y) / 2) : boy)
         }
         return s
+    }
+
+    private func klavyeyle(_ i: EdgeInsets) -> EdgeInsets {
+        EdgeInsets(top: i.top, leading: i.leading, bottom: klavye ? max(i.bottom, klavyeBoyu) : i.bottom, trailing: i.trailing)
     }
 
     /// Goruntu pencereye kirpilmadan sigar.
@@ -104,17 +109,17 @@ struct Izle: View {
             if !kontrol { dokunmaAlani(s.altta, s.p) }
             perde.frame(width: s.p.en, height: s.p.boy).offset(x: s.x, y: s.y).allowsHitTesting(false)
             if !s.yatay { dikeyMenu(en, boy, k, s.p) } else if kontrol { yatayKontrol(en, boy, k) } else { yatayMenu(en, boy, k) }
-            Klavye(acik: klavye) { if ku.alt == .klavye { ku.alt = .yok } }.frame(width: 1, height: 1)
+            Klavye(acik: klavye, kapandi: { if ku.alt == .klavye { ku.alt = .yok } }, ortulen: { if klavyeBoyu != $0 { klavyeBoyu = $0 } }).frame(width: 1, height: 1)
         }
         .frame(width: en, height: boy).clipped()
     }
 
     private var ekran: some View {
         GeometryReader { g in
-            let k = g.safeAreaInsets
-            let en = g.size.width + k.leading + k.trailing, boy = g.size.height + k.top + k.bottom
+            let i = g.safeAreaInsets, k = klavyeyle(i)
+            let en = g.size.width + i.leading + i.trailing, boy = g.size.height + i.top + i.bottom
             let s = yer(en, boy, k), yatay = s.yatay, altta = s.altta
-            katmanlar(s, en, boy, k).environment(\.renk, r).ignoresSafeArea()
+            katmanlar(s, en, boy, k).environment(\.renk, r).foregroundStyle(r.yazi).ignoresSafeArea()
             .animation(.easeOut(duration: 0.25), value: menu)
             .onChange(of: altta) { a in if a { sifirla() } }
             .onChange(of: kontrol) { a in if a { menu = true }; sifirla() }

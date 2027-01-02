@@ -124,6 +124,22 @@ struct ElYuzeyi: UIViewRepresentable {
 
 /// Telefonun klavyesini acan gorunmez alan: yazilan hicbir sey telefonda birikmez, dogrudan bilgisayara gider.
 final class TusAlani: UIView, UIKeyInput {
+    /// Klavye pencereyi alttan ne kadar ortuyor. SwiftUI yatayda klavyenin yerini bildirmiyor, bu yuzden ayrica olculur.
+    var ortulen: (CGFloat) -> Void = { _ in }
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        for n in [UIResponder.keyboardDidShowNotification, UIResponder.keyboardDidChangeFrameNotification, UIResponder.keyboardWillHideNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(klavyeOynadi), name: n, object: nil)
+        }
+    }
+    required init?(coder: NSCoder) { fatalError("kullanilmaz") }
+    @objc private func klavyeOynadi(_ n: Notification) {
+        if n.name == UIResponder.keyboardWillHideNotification { return ortulen(0) }
+        guard let w = window, let f = (n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue else { return }
+        // Yalnizca pencerenin altina yaslanan klavye sayilir; yuzen klavyenin altinda yer vardir.
+        let y = w.convert(f, from: w.screen.coordinateSpace), o = w.bounds.intersection(y)
+        ortulen(o.isNull || y.maxY < w.bounds.maxY - 1 ? 0 : o.height)
+    }
     var kapandi: () -> Void = {}
     var hasText: Bool { true }
     // Oneri ve duzeltme kapali: yazdiklarin telefonun klavyesinde iz birakmasin.
@@ -178,14 +194,15 @@ final class TusAlani: UIView, UIKeyInput {
 struct Klavye: UIViewRepresentable {
     var acik: Bool
     var kapandi: () -> Void
+    var ortulen: (CGFloat) -> Void
     func makeUIView(context: Context) -> TusAlani { TusAlani() }
     func updateUIView(_ v: TusAlani, context: Context) {
-        v.kapandi = kapandi
+        (v.kapandi, v.ortulen) = (kapandi, ortulen)
         if acik == v.isFirstResponder { return }
         // Gorunum daha pencereye girmemis olabilir.
         DispatchQueue.main.async { if acik { v.becomeFirstResponder() } else { v.resignFirstResponder() } }
     }
-    static func dismantleUIView(_ v: TusAlani, coordinator: ()) { v.kapandi = {}; v.resignFirstResponder() }
+    static func dismantleUIView(_ v: TusAlani, coordinator: ()) { v.kapandi = {}; v.ortulen = { _ in }; v.resignFirstResponder() }
 }
 
 // MARK: ortak parcalar
