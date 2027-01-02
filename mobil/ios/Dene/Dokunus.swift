@@ -33,6 +33,10 @@ final class Dokunus: XCTestCase {
         XCTAssertTrue(k(), ne, line: satir)
     }
     private func bas(_ ad: String, satir: UInt = #line) { let e = d(ad); gor(e, ad, satir: satir); e.tap() }
+    /// iOS 26 soruyu balonda acar, "Vazgec" koymaz: disina dokununca kapanir. Eskisinde dugme vardir.
+    private func disinaDokun() {
+        if d("Vazgeç").exists { d("Vazgeç").tap() } else { u.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap() }
+    }
     private var iz: String { u.staticTexts["iz"].label }
     private func izde(_ s: String, satir: UInt = #line) { olsun("cekirdege gitmedi: \(s), giden: \(iz)", satir: satir) { iz.contains(s) } }
 
@@ -82,7 +86,9 @@ final class Dokunus: XCTestCase {
         gor(m)
         m.swipeLeft()
         bas("Çıkar")
-        bas("Vazgeç")
+        gor(d("Listeden çıkar"))
+        disinaDokun()
+        git(d("Listeden çıkar"))
         gor(m)
         m.swipeLeft()
         bas("Çıkar")
@@ -275,6 +281,7 @@ final class Dokunus: XCTestCase {
         izde("tus:4")
         bas("Dikey")
         olsun("dikeye donmedi") { u.frame.height > u.frame.width }
+        bas("Tuşları kapat")
         gor(d("Klavye"))
     }
 
@@ -291,13 +298,20 @@ final class Dokunus: XCTestCase {
     /// Yazilar dugmelere ve satirlara sigiyor mu ("sad..." gibi kesilme olmasin).
     func testYaziKesilmiyor() throws {
         guard #available(iOS 17, *) else { return }
+        var bulgu: [String] = []
         for e in ["ana", "bos", "numara", "ayar", "ad", "onay", "soru", "kapandi", "izle", "kontrol"] {
             ac(e)
             RunLoop.current.run(until: Date() + 1)
             try u.performAccessibilityAudit(for: .textClipped) { s in
-                XCTFail("\(e): kesilen yazi: \(s.element?.label ?? "?") \(s.compactDescription)")
+                let ad = s.element?.label ?? "?"
+                bulgu.append("\(e): \(ad) | \(s.element.map { "\($0.frame)" } ?? "-") | \(s.detailedDescription)")
+                let r = XCTAttachment(screenshot: s.element?.screenshot() ?? self.u.screenshot())
+                r.name = "kesik-\(e)-\(ad)"; r.lifetime = .keepAlways
+                self.add(r)
                 return true
             }
         }
+        for b in bulgu { print("CEMO kesik", b) }
+        XCTAssertTrue(bulgu.isEmpty, "kesilen yazilar:\n" + bulgu.joined(separator: "\n"))
     }
 }
