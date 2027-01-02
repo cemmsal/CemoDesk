@@ -61,10 +61,14 @@ struct Olcum { var kare = 0; var ms = 0; var mbit = 0.0; var toplamMb = 0; var d
     /// Kontrol ekrani acik mi; ustte kisa sure gorunen bilgi.
     @Published fileprivate(set) var kontrolde = false
     @Published private(set) var bilgi = ""
-    /// Dikeyde ve yatayda en son secilen: 1 fare yuzeyi, 0 dokunulan yere tikla.
-    @AppStorage("yuzeyDikey") var yuzeyDikey = 1
-    @AppStorage("yuzeyYatay") var yuzeyYatay = 0
+    /// 1: ekranin tamami fare yuzeyidir, 0: dokunulan yere tiklar.
+    @AppStorage("yuzey") var yuzey = 1
+    /// Dikeyde goruntunun altinda ayri fare kutusu ve tik dugmeleri dursun mu.
+    @AppStorage("kutu") var kutu = false
+    /// Hareketleri anlatan yazi gorunsun mu.
     @AppStorage("rehber") var rehber = true
+    /// Her "Hareketleri goster"de artar: yazi zaten acikken de bastan baslasin.
+    @Published var goster = 0
     /// Arkadasi cekince ne olacagini anlatan satir; ilk cekisten sonra cikmaz.
     @AppStorage("ipucu") var ipucu = true
 
@@ -296,7 +300,7 @@ struct Olcum { var kare = 0; var ms = 0; var mbit = 0.0; var toplamMb = 0; var d
                         sohbet: [Satir(kim: "Mert (evpc)", yazi: "Görüntü geliyor mu?", ben: false), Satir(kim: "Deniz (iPhone)", yazi: "Evet, çok net", ben: true), Satir(kim: "Mert (evpc)", yazi: "Birazdan başlıyorum", ben: false)])
             if e == "kontrol" {
                 let alt = o["CEMO_ALT"] ?? ""
-                (u.kontrolde, u.rehber, u.yuzeyDikey, u.yuzeyYatay) = (true, true, alt == "dokun" ? 0 : 1, 0)
+                (u.kontrolde, u.rehber, u.yuzey, u.kutu) = (true, true, alt == "dokun" ? 0 : 1, alt == "kutu")
                 (u.d.istenir, u.d.yazar, u.d.pano) = (true, true, true)
                 if alt == "istek" || alt == "ret" { u.d.istek = alt == "ret" ? "ret" : "bekliyor" } else { u.d.kontrol = true; u.d.tutulan = alt == "klavye" ? 1 : 0 }
             }

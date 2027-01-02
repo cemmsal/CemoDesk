@@ -56,10 +56,11 @@ struct Gorus: Equatable {
 
 /// Ham dokunuslari cekirdege verir; tiklama, surukleme ve kaydirma kurallari oradadir (el.rs).
 final class ElGorunumu: UIView {
-    /// (tur, parmak, yer, ms) -> goruntu nasil kaysin. nil: bu dokunus sayilmaz.
-    var ver: (Int32, Int32, CGPoint, Int64) -> Int64? = { _, _, _, _ in nil }
+    /// (tur, parmak, yer, ms) -> goruntu nasil kaysin.
+    var ver: (Int32, Int32, CGPoint, Int64) -> Int64 = { _, _, _, _ in 0 }
     /// (oran, dx, dy, parmaklarin bir onceki ortasi)
     var uygula: (CGFloat, CGFloat, CGFloat, CGPoint) -> Void = { _, _, _, _ in }
+    var yuzey = true
     private var nolar: [ObjectIdentifier: Int32] = [:]
     private static var sayac: Int32 = 0
 
@@ -71,7 +72,8 @@ final class ElGorunumu: UIView {
     override func touchesBegan(_ l: Set<UITouch>, with e: UIEvent?) {
         for t in l {
             Self.sayac &+= 1
-            if ver(0, Self.sayac, t.location(in: self), ms(t)) != nil { nolar[ObjectIdentifier(t)] = Self.sayac }
+            nolar[ObjectIdentifier(t)] = Self.sayac
+            _ = ver(0, Self.sayac, t.location(in: self), ms(t))
         }
     }
     override func touchesMoved(_ l: Set<UITouch>, with e: UIEvent?) {
@@ -81,7 +83,9 @@ final class ElGorunumu: UIView {
         // Iki parmagin hareketi birlikte uygulanir, yoksa buyutmenin ortasi kayar.
         var oran: CGFloat = 1, dx: CGFloat = 0, dy: CGFloat = 0
         for t in l {
-            guard let no = nolar[ObjectIdentifier(t)], let r = ver(1, no, t.location(in: self), ms(t)), r != 0 else { continue }
+            guard let no = nolar[ObjectIdentifier(t)] else { continue }
+            let r = ver(1, no, t.location(in: self), ms(t))
+            if r == 0 { continue }
             oran *= CGFloat(r >> 32) / 4096
             dx += CGFloat(Int16(truncatingIfNeeded: r >> 16)) / 16
             dy += CGFloat(Int16(truncatingIfNeeded: r)) / 16
@@ -100,15 +104,17 @@ struct ElYuzeyi: UIViewRepresentable {
     var yuzey: Bool
     var p: Pencere
     @Binding var g: Gorus
+    var indi: () -> Void = {}
     func makeUIView(context: Context) -> ElGorunumu { let v = ElGorunumu(); v.backgroundColor = .clear; return v }
     func updateUIView(_ v: ElGorunumu, context: Context) {
-        let (yuzey, p, b) = (self.yuzey, self.p, self.$g)
+        let (yuzey, p, b, indi) = (self.yuzey, self.p, self.$g, self.indi)
         v.ver = { tur, no, n, t in
+            if tur == 0 { indi() }
             let w = b.wrappedValue.sinirli(p), s = w.ekranda(p, n)
-            // Goruntunun disindaki siyah alana dokunmak tiklamaz.
-            if tur == 0, !yuzey, s.x < 0 || s.x > 1 || s.y < 0 || s.y > 1 { return nil }
             return cemo_dokun(yuzey, tur, no, Float(n.x), Float(n.y), Float(s.x), Float(s.y), Float(p.gw * w.buyut), Float(p.gh * w.buyut), w.buyut > 1, t)
         }
+        // Parmak ekrandayken kural degisirse o dokunus birakilir.
+        if v.yuzey != yuzey { v.iptal(); v.yuzey = yuzey }
         v.uygula = { oran, dx, dy, n in b.wrappedValue = b.wrappedValue.kaydir(p, oran: oran, dx: dx, dy: dy, n: n) }
     }
     static func dismantleUIView(_ v: ElGorunumu, coordinator: ()) { v.iptal() }
@@ -256,9 +262,10 @@ private let tutulanlar = ["Ctrl", "Shift", "Alt"]
 extension Uyg {
     var kontrolDurumu: String {
         if !d.kontrol { return d.istek == "bekliyor" ? "İzin bekleniyor" : "Yalnızca izliyorsun" }
-        let t = tutulanlar.enumerated().filter { d.tutulan >> $0.offset & 1 == 1 }.map(\.element)
-        return t.isEmpty ? "Kontrol sende" : "Kontrol sende, \(t.joined(separator: " + ")) basılı"
+        return basili.isEmpty ? "Kontrol sende" : "Kontrol sende, \(basili) basılı"
     }
+    /// Basili tutulan tuslar: "Ctrl + Alt".
+    var basili: String { tutulanlar.enumerated().filter { d.tutulan >> $0.offset & 1 == 1 }.map(\.element).joined(separator: " + ") }
     /// Girdi calismiyorsa nedeni; PC'deki uyarilarla ayni.
     fileprivate var engelYazisi: String {
         switch d.engel {
@@ -311,11 +318,14 @@ struct Bilgi: View {
 }
 
 private struct Kisayollar: View {
+    /// Verilirse telefondaki yaziyi yapistirmak da listededir.
+    var k: Kumanda?
     private let l: [(String, String)] = [("Kopyala", "doc.on.doc"), ("Yapıştır", "doc.on.clipboard"), ("Kes", "scissors"), ("Geri al", "arrow.uturn.backward"), ("Yinele", "arrow.uturn.forward")]
     var body: some View {
         ForEach(Array(l.enumerated()), id: \.offset) { i, s in
             Button { Cekirdek.hemen(.kisayol, 3 + i); Uyg.bu.soyle(s.0) } label: { Label("\(s.0) (Ctrl \(["C", "V", "X", "Z", "Y"][i]))", systemImage: s.1) }
         }
+        if let k { Divider(); Button { Uyg.bu.yapistir(k) } label: { Label("Telefondan yapıştır", systemImage: "iphone") } }
     }
 }
 
@@ -371,6 +381,10 @@ struct Serit: View {
         HStack(spacing: 0) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
+                    Menu { Kisayollar(k: k) } label: {
+                        Image(systemName: "bolt").font(.subheadline.weight(.semibold)).foregroundStyle(r.simge).frame(width: 44, height: 44).background(r.yumusak, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                    .accessibilityLabel("Kısayollar")
                     ForEach(0..<3, id: \.self) { TutTusu(i: $0) }
                     DuzTus(ad: "Win", n: Tus.win)
                     ForEach(genel.prefix(2)) { DuzTus(ad: $0.ad, n: $0.n) }
@@ -383,7 +397,8 @@ struct Serit: View {
                 }
                 .padding(.horizontal, 8)
             }
-            Yuvarlak(ad: uzun ? "Kapat" : "Özel tuşlar", zemin: .clear, boy: 48, bas: { k.alt = uzun ? .yok : .tuslar }) { Image(systemName: uzun ? "chevron.down" : "square.grid.2x2").foregroundColor(r.yazi) }
+            if !uzun { Yuvarlak(ad: "Özel tuşlar", zemin: .clear, boy: 44, bas: { k.alt = .tuslar }) { Image(systemName: "square.grid.2x2").foregroundColor(r.yazi) } }
+            Yuvarlak(ad: "Kapat", zemin: .clear, boy: 44, bas: { k.alt = .yok }) { Image(systemName: "chevron.down").foregroundColor(r.yazi) }
         }
         .frame(height: Self.boy).background(r.kart)
     }
@@ -452,7 +467,46 @@ private struct FareYuzeyi: View {
     }
 }
 
-/// Dikeyde goruntunun altindaki her sey. `alt`: klavyenin ya da ana ekran cizgisinin boyu.
+/// Ilk kullanimda goruntunun altindaki bos yerde durur, dokunusu engellemez; ilk dokunustan biraz sonra gider.
+struct Hareketler: View {
+    @EnvironmentObject private var u: Uyg
+    @Environment(\.renk) private var r
+    private let l: [(String, String, String)] = [
+        ("Gezdir", "Fare oynar", "cursorarrow"), ("Dokun", "Tıklar", "hand.tap"), ("Basılı tut", "Sağ tıklar", "contextualmenu.and.cursorarrow"),
+        ("Çift dokunup gezdir", "Sürükler", "hand.draw"), ("İki parmakla gezdir", "Sayfa kayar", "arrow.up.arrow.down"), ("İki parmağı aç", "Yakınlaşır", "arrow.up.left.and.arrow.down.right"),
+    ]
+    var body: some View {
+        VStack(spacing: 5) {
+            ForEach(Array(l.dropFirst(u.yuzey == 1 ? 0 : 1).enumerated()), id: \.offset) { _, h in
+                HStack(spacing: 10) {
+                    Image(systemName: h.2).foregroundStyle(r.simge).frame(width: 22)
+                    Text(h.0).fontWeight(.semibold).foregroundStyle(r.yazi)
+                    Spacer(minLength: 4)
+                    Text(h.1).foregroundStyle(r.soluk)
+                }
+            }
+        }
+        .font(.subheadline).lineLimit(1).minimumScaleFactor(0.8).dynamicTypeSize(...DynamicTypeSize.large).frame(width: 300).accessibilityElement(children: .combine)
+    }
+}
+
+/// Fareyi nasil kullanmak istedigi; hem Ayarlar'da hem baglantida Eylemler'de.
+struct FareAyari: View {
+    var kisa = false
+    @EnvironmentObject private var u: Uyg
+    @Environment(\.renk) private var r
+    var body: some View {
+        Secim(l: [("Gezdirerek", 1), ("Dokunarak", 0)], deger: $u.yuzey)
+        if !kisa {
+            Text(u.yuzey == 1 ? "Ekranın tamamı fare yüzeyi olur. Parmağını nerede gezdirirsen gezdir, fare oynar." : "Bilgisayarın ekranında dokunduğun yere tıklar.")
+                .font(.subheadline).foregroundStyle(r.soluk).fixedSize(horizontal: false, vertical: true)
+        }
+        Toggle(isOn: $u.kutu) { VStack(alignment: .leading) { Text("Fare kutusu ve tık düğmeleri"); Text("Telefon dikken görüntünün altında durur").font(.footnote).foregroundStyle(r.soluk) } }.tint(r.mavi)
+    }
+}
+
+/// Dikeyde goruntunun altindaki her sey. Fare kutusu kapaliyken yalnizca menu: kalan yerin tamami goruntunun ve fare yuzeyinindir.
+/// `alt`: klavyenin ya da ana ekran cizgisinin boyu.
 struct KontrolAlti: View {
     @ObservedObject var k: Kumanda
     var p: Pencere
@@ -460,10 +514,8 @@ struct KontrolAlti: View {
     var alt: CGFloat
     @EnvironmentObject private var u: Uyg
     @Environment(\.renk) private var r
-    private let hareketler: [(String, String, String)] = [
-        ("Dokun", "Tıklar. Çift dokun: açar", "hand.tap"), ("Çift dokunup tut", "Sürükler", "hand.draw"), ("Basılı tut", "Sağ tıklar", "contextualmenu.and.cursorarrow"),
-        ("İki parmakla gezdir", "Sayfa kayar", "arrow.up.arrow.down"), ("İki parmağı aç", "Yakınlaşır", "arrow.up.left.and.arrow.down.right"),
-    ]
+    /// Alttaki menunun boyu, ustundeki bosluklariyla.
+    static let cubuk: CGFloat = 100
 
     var body: some View {
         switch k.alt {
@@ -474,26 +526,16 @@ struct KontrolAlti: View {
     }
 
     private var klavye: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 10) {
-                Menu { Kisayollar() } label: { hap("Kısayollar", "bolt") }
-                Button { u.yapistir(k) } label: { hap("Yapıştır", "doc.on.clipboard") }.buttonStyle(Basma())
-                Yuvarlak(ad: "Klavyeyi kapat", zemin: r.yumusak, boy: 46, bas: { k.alt = .yok }) { Image(systemName: "chevron.down").foregroundColor(r.yazi) }
-            }
-            .padding(.horizontal, 16)
-            GeometryReader { q in if q.size.height >= 60 { FareYuzeyi(p: p, g: $g).padding(.horizontal, 16) } }
+        VStack(spacing: 0) {
+            GeometryReader { q in if u.kutu, q.size.height >= 80 { FareYuzeyi(p: p, g: $g).padding(.horizontal, 16).padding(.vertical, 10) } }
             Serit(k: k)
         }
-        .padding(.top, 10).padding(.bottom, alt)
-    }
-    private func hap(_ ad: String, _ s: String) -> some View {
-        Label(ad, systemImage: s).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(r.yazi).padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 46).background(r.yumusak, in: Capsule())
+        .padding(.bottom, alt)
     }
 
     private var ana: some View {
         VStack(spacing: 12) {
-            Secim(l: [("Fare yüzeyi", 1), ("Dokun", 0)], deger: $u.yuzeyDikey)
-            if u.yuzeyDikey == 1 { yuzey } else { rehber }
+            if u.kutu { yuzey } else { Spacer(minLength: 0) }
             Kart(kose: 28, ic: .init(top: 10, leading: 6, bottom: 10, trailing: 6)) {
                 HStack(spacing: 4) {
                     Arac(ad: "Kontrol", secili: true, bas: { u.izlemeyeDon() }) { Image(systemName: "cursorarrow") }
@@ -503,7 +545,7 @@ struct KontrolAlti: View {
                 }
             }
         }
-        .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, max(alt, 12))
+        .padding(.horizontal, 16).padding(.top, u.kutu ? 14 : 0).padding(.bottom, max(alt, 12))
     }
 
     private var yuzey: some View {
@@ -524,28 +566,6 @@ struct KontrolAlti: View {
                 }
             }
             .frame(height: 56)
-        }
-    }
-
-    private var rehber: some View {
-        ScrollView {
-            VStack(spacing: 6) {
-                if u.rehber {
-                    Kart(ic: .init(top: 2, leading: 16, bottom: 2, trailing: 16)) {
-                        ForEach(Array(hareketler.enumerated()), id: \.offset) { i, h in
-                            if i > 0 { r.cizgi.frame(height: 1) }
-                            HStack(spacing: 14) {
-                                Image(systemName: h.2).foregroundStyle(r.simge).frame(width: 36, height: 36).background(r.yumusak, in: Circle())
-                                Text(h.0).font(.subheadline.weight(.semibold))
-                                Spacer(minLength: 4)
-                                Text(h.1).font(.subheadline).foregroundStyle(r.soluk).multilineTextAlignment(.trailing)
-                            }
-                            .frame(minHeight: 50)
-                        }
-                    }
-                }
-                Dugme(ad: u.rehber ? "Anladım, gizle" : "Hareketleri göster", tur: .bos, boy: 44) { u.rehber.toggle() }
-            }
         }
     }
 }
@@ -598,7 +618,7 @@ struct Raf: View {
     @EnvironmentObject private var u: Uyg
     var body: some View {
         VStack(spacing: 5) {
-            oge("Fare", "cursorarrow", u.yuzeyYatay == 1) { u.yuzeyYatay = 1 - u.yuzeyYatay; u.soyle(u.yuzeyYatay == 1 ? "Parmağını gezdir, fare oynar" : "Dokunduğun yere tıklar") }
+            oge("Fare", "cursorarrow", u.yuzey == 1) { u.yuzey = 1 - u.yuzey; u.soyle(u.yuzey == 1 ? "Parmağını gezdir, fare oynar" : "Dokunduğun yere tıklar") }
             oge("Klavye", "keyboard") { u.klavyeAc(k) }
             oge("Tuşlar", "square.grid.2x2", k.alt == .tuslar) { k.alt = k.alt == .tuslar ? .yok : .tuslar }
             oge("Eylemler", "bolt") { k.eylem = true }
@@ -649,6 +669,12 @@ struct Eylemler: View {
                     Arac(ad: !u.d.ses ? "Ses yok" : u.sesVar ? "Ses açık" : "Ses kapalı", secili: u.sesVar, satir: 2, bas: ses) { Image(systemName: u.sesVar ? "speaker.wave.2" : "speaker.slash") }
                     Arac(ad: "Sohbet", satir: 2, bas: { k.eylem = false; u.izlemeyeDon() }) { Image(systemName: "bubble.left") }
                 }
+                HStack {
+                    Text("Fare").font(.subheadline).foregroundStyle(r.soluk)
+                    Spacer()
+                    if !u.kutu { Button("Hareketleri göster") { k.eylem = false; k.alt = .yok; u.rehber = true; u.goster += 1 }.font(.subheadline.weight(.semibold)).foregroundStyle(r.simge).frame(minHeight: 36) }
+                }
+                FareAyari(kisa: true)
                 Dugme(ad: "Kontrolü bırak, izlemeye dön", tur: .yumusak, boy: 52) { k.eylem = false; u.izlemeyeDon() }
             }
             .padding(.horizontal, 20).padding(.top, 24).padding(.bottom, 16)

@@ -3,7 +3,7 @@ import SwiftUI
 /// Goruntu tek bir yuzeydedir; telefon donse de menuler gizlense de yalnizca yeri degisir.
 struct Izle: View {
     @EnvironmentObject private var u: Uyg
-    @Environment(\.renk) private var r
+    @Environment(\.renk) private var tema
     @State private var menu = ProcessInfo.processInfo.environment["CEMO_GIZLI"] == nil
     @State private var panel = false
     @State private var soru = false
@@ -16,7 +16,10 @@ struct Izle: View {
     @State private var ilk = Gorus()
     @StateObject private var ku = Kumanda()
     @State private var sonra: (() -> Void)?
-    private let bas: CGFloat = 66
+    /// Hareketleri anlatan yazi: okunsun diye ilk dokunustan sonra biraz daha durur.
+    @State private var dokunuldu = false
+    private var bas: CGFloat { dolu ? 56 : 66 }
+    private var r: Renk { dolu ? .koyu : tema }
 
     private struct Bekleme: Equatable { var menu, yatay, panel, soru, kontrol: Bool; var dokunma: Int }
 
@@ -24,12 +27,13 @@ struct Izle: View {
     private var kontrol: Bool { u.kontrolde && !u.d.oda }
     private var sende: Bool { kontrol && u.d.kontrol }
     private var klavye: Bool { sende && ku.alt == .klavye }
+    /// Kontrolde ekranin tamami fare yuzeyidir: goruntunun cevresi, acik gorunumde de koyudur.
+    private var dolu: Bool { sende && !u.kutu }
 
     private struct Yer { var yatay = false, altta = false; var x: CGFloat = 0, y: CGFloat = 0; var p = Pencere() }
 
     private func yer(_ en: CGFloat, _ boy: CGFloat, _ k: EdgeInsets) -> Yer {
         var s = Yer(yatay: en > boy)
-        let tw = en / boy > oran ? boy * oran : en, th = tw / oran
         s.altta = !s.yatay && (menu || kontrol)
         s.y = s.altta ? k.top + bas : 0
         // Yatay kontrolde sagda dugmeler, altta tuslar durur; goruntu kalan yere sigar. Klavyeyle birlikte enine dolar, imleci izler.
@@ -39,23 +43,38 @@ struct Izle: View {
             s.p.boy = klavye ? max(boy - k.bottom - Serit.boy, 60) : ku.alt == .tuslar ? boy - k.bottom - Serit.boy : boy
             s.p.gw = klavye || s.p.en / s.p.boy <= oran ? s.p.en : s.p.boy * oran
             s.p.gh = s.p.gw / oran
+        } else if s.altta, dolu, ku.alt != .tuslar {
+            // Pencere, ust satirla menu arasindaki butun yerdir; goruntu ortasinda tam durur, buyuyunce doldurur.
+            let alt = klavye ? k.bottom + Serit.boy : max(k.bottom, 12) + KontrolAlti.cubuk
+            s.p = sigdir(en, max(boy - s.y - alt, 60))
         } else {
-            s.p = Pencere(en: en, boy: s.altta ? th : boy, gw: tw, gh: th)
+            // Dik duran monitorde goruntu, altindaki menulere yer birakir.
+            s.p = sigdir(en, s.altta ? min(en / oran, (boy - s.y) / 2) : boy)
         }
         return s
     }
 
+    /// Goruntu pencereye kirpilmadan sigar.
+    private func sigdir(_ en: CGFloat, _ boy: CGFloat) -> Pencere {
+        let w = en / boy > oran ? boy * oran : en
+        return Pencere(en: en, boy: boy, gw: w, gh: w / oran)
+    }
+    private static let anlatYeri: CGFloat = 120
+
     private func goruntu(_ s: Yer) -> some View {
-        let g = gorus.sinirli(s.p), yuzey = (s.yatay ? u.yuzeyYatay : u.yuzeyDikey) == 1
+        let g = gorus.sinirli(s.p), yuzey = u.yuzey == 1, bos = (s.p.boy - s.p.gh) / 2
         return ZStack {
-            Goruntu(imlec: !u.d.oda, oynadi: { x, y in
+            Goruntu(imlec: !u.d.oda, imlecBoyu: sende ? 1.35 : 1, oynadi: { x, y in
                 guard sende, klavye || yuzey else { return }
                 let y2 = gorus.izle(s.p, x, y)
                 if y2 != gorus { gorus = y2 }
             }) { oran = $0.width / $0.height }
                 .frame(width: s.p.gw * g.buyut, height: s.p.gh * g.buyut)
                 .position(x: s.p.en / 2 + g.x, y: s.p.boy / 2 + g.y)
-            if sende { ElYuzeyi(yuzey: yuzey, p: s.p, g: $gorus).accessibilityLabel("Bilgisayarın ekranı") }
+            if dolu, !s.yatay, u.rehber, ku.alt == .yok, g.buyut == 1, bos >= Self.anlatYeri {
+                Hareketler().frame(height: bos).position(x: s.p.en / 2, y: s.p.boy - bos / 2).allowsHitTesting(false).transition(.opacity)
+            }
+            if sende { ElYuzeyi(yuzey: yuzey, p: s.p, g: $gorus, indi: { if dolu, !dokunuldu { dokunuldu = true } }).accessibilityLabel("Bilgisayarın ekranı") }
             if kontrol { Bilgi() }
         }
         .frame(width: s.p.en, height: s.p.boy).contentShape(Rectangle()).clipped().offset(x: s.x, y: s.y)
@@ -95,21 +114,30 @@ struct Izle: View {
             let k = g.safeAreaInsets
             let en = g.size.width + k.leading + k.trailing, boy = g.size.height + k.top + k.bottom
             let s = yer(en, boy, k), yatay = s.yatay, altta = s.altta
-            katmanlar(s, en, boy, k).ignoresSafeArea()
+            katmanlar(s, en, boy, k).environment(\.renk, r).ignoresSafeArea()
             .animation(.easeOut(duration: 0.25), value: menu)
             .onChange(of: altta) { a in if a { sifirla() } }
             .onChange(of: kontrol) { a in if a { menu = true }; sifirla() }
             .onChange(of: sende) { a in if !a { ku.kapat() } }
-            // Yazarken harfler okunsun: dikeyde goruntu buyur ve imleci izler.
-            .onChange(of: klavye) { a in sifirla(); if a, !yatay { gorus.buyut = 2; imlece(s.p) } }
+            .onChange(of: dolu) { _ in sifirla() }
             .onChange(of: yatay) { _ in sifirla() }
+            // Pencere kuculunce (klavye) imlec goruntunun disinda kalmasin.
+            .onChange(of: s.p) { p in if sende { imlece(p) } }
+            .onChange(of: u.goster) { _ in dokunuldu = false; sifirla() }
+            // Hareketleri anlatan yaziya yer yoksa kisaca ustte soylenir.
+            .onChange(of: yersiz(s) ? u.goster : -1) { a in if a >= 0 { anlat() } }
+            .task(id: dokunuldu) {
+                guard dokunuldu, u.rehber else { return }
+                try? await Task.sleep(nanoseconds: 6_000_000_000)
+                if !Task.isCancelled { withAnimation { u.rehber = false } }
+            }
             .task(id: Bekleme(menu: menu, yatay: yatay, panel: panel, soru: soru, kontrol: kontrol, dokunma: dokunma)) {
                 // Yatayda menuler dokunulmazsa 4 saniyede kendiliginden gizlenir.
                 guard menu, yatay, !panel, !soru, !kontrol, !u.deneme else { return }
                 try? await Task.sleep(nanoseconds: 4_000_000_000)
                 if !Task.isCancelled { menu = false }
             }
-            .statusBarHidden(yatay || !menu).persistentSystemOverlays(yatay || !menu ? .hidden : .automatic).defersSystemGestures(on: sende ? .all : [])
+            .statusBarHidden(yatay || !menu || dolu).persistentSystemOverlays(yatay || !menu || dolu ? .hidden : .automatic).defersSystemGestures(on: sende ? .all : [])
         }
     }
 
@@ -127,8 +155,8 @@ struct Izle: View {
             }
             #endif
         }
-        .sheet(isPresented: $panel) { Kalite().environment(\.renk, r).presentationDetents([.height(u.d.oda ? 220 : 440)]).presentationDragIndicator(.visible) }
-        .sheet(isPresented: $ku.eylem, onDismiss: { sonra?(); sonra = nil }) { Eylemler(k: ku, sonra: $sonra).environment(\.renk, r).presentationDetents([.height(430)]).presentationDragIndicator(.visible) }
+        .sheet(isPresented: $panel) { Kalite().environment(\.renk, tema).presentationDetents([.height(u.d.oda ? 220 : 440)]).presentationDragIndicator(.visible) }
+        .sheet(isPresented: $ku.eylem, onDismiss: { sonra?(); sonra = nil }) { Eylemler(k: ku, sonra: $sonra).environment(\.renk, tema).presentationDetents([.height(610)]).presentationDragIndicator(.visible) }
         .alert("Bilgisayara yazılsın mı?", isPresented: Binding(get: { ku.yazi != nil }, set: { if !$0 { ku.yazi = nil } }), presenting: ku.yazi) { s in
             Button("Vazgeç", role: .cancel) {}
             Button("Yaz") { cemo_yapistir(s) }
@@ -138,6 +166,9 @@ struct Izle: View {
             Button("Bitir", role: .destructive) { u.bitir() }
         }
     }
+
+    private func anlat() { u.soyle(u.yuzey == 1 ? "Parmağını gezdir, fare oynar. Dokun, tıklar." : "Dokunduğun yere tıklar.", 4) }
+    private func yersiz(_ s: Yer) -> Bool { dolu && u.rehber && ku.alt == .yok && (s.yatay || (s.p.boy - s.p.gh) / 2 < Self.anlatYeri) }
 
     private func sifirla() { gorus = Gorus(); ilk = gorus }
 
@@ -210,20 +241,16 @@ struct Izle: View {
     }
 
     private func dikeyMenu(_ en: CGFloat, _ boy: CGFloat, _ k: EdgeInsets, _ p: Pencere) -> some View {
-        let gh = p.gh
+        let gh = p.boy
         return ZStack(alignment: .top) {
-            HStack(spacing: 12) {
+            if dolu { ust(p).frame(height: bas).padding(.top, k.top) } else { HStack(spacing: 12) {
                 Harf(ad: u.kime.isEmpty ? "?" : u.kime, boy: 40)
                 VStack(alignment: .leading, spacing: 1) { Text(u.kime).font(.headline).lineLimit(1); if kontrol, u.d.asama != "kopuk" { Text(u.kontrolDurumu).font(.footnote).foregroundStyle(sende ? r.iyi : r.soluk).lineLimit(1) } else { Baglanti(renk: r.soluk) } }
                 Spacer(minLength: 0)
-                if sende {
-                    Yuvarlak(ad: gorus.buyut > 1 ? "Görüntüyü sığdır" : "Görüntüyü büyüt", zemin: r.yumusak, boy: 46, bas: { if gorus.buyut > 1 { sifirla() } else { gorus.buyut = 2; imlece(p) } }) {
-                        Image(systemName: gorus.buyut > 1 ? "minus.magnifyingglass" : "plus.magnifyingglass").foregroundColor(r.yazi)
-                    }
-                }
+                if sende { yakin(p, 46) }
                 Dugme(ad: "Bitir", tur: .kirmizi, boy: 46, genis: false) { if kontrol { soru = true } else { u.bitir() } }
             }
-            .padding(.horizontal, 16).frame(height: bas).padding(.top, k.top).offset(y: menu ? 0 : -(k.top + 110))
+            .padding(.horizontal, 16).frame(height: bas).padding(.top, k.top).offset(y: menu ? 0 : -(k.top + 110)) }
             if kontrol {
                 Group { if sende { KontrolAlti(k: ku, p: p, g: $gorus, alt: k.bottom) } else { Istek() } }
                     .frame(width: en, height: max(boy - k.top - bas - gh, 0)).offset(y: k.top + bas + gh)
@@ -243,6 +270,26 @@ struct Izle: View {
             .frame(width: en, height: max(boy - k.top - bas - gh, 0)).offset(y: menu ? k.top + bas + gh : boy) }
         }
         .frame(width: en, height: boy, alignment: .top)
+    }
+
+    private func yakin(_ p: Pencere, _ boy: CGFloat) -> some View {
+        let b = gorus.buyut > 1
+        return Yuvarlak(ad: b ? "Görüntüyü sığdır" : "Görüntüyü büyüt", zemin: r.yumusak, boy: boy, bas: { if b { sifirla() } else { gorus.buyut = min(max(p.boy / p.gh, 2), 3); imlece(p) } }) {
+            Image(systemName: b ? "minus.magnifyingglass" : "plus.magnifyingglass").foregroundColor(r.yazi)
+        }
+    }
+
+    /// Ekranin tamami fare yuzeyiyken ust satir.
+    private func ust(_ p: Pencere) -> some View {
+        HStack(spacing: 8) {
+            Circle().fill(u.d.asama == "kopuk" || !u.olcum.dogrudan ? r.uyari : r.iyi).frame(width: 8, height: 8).accessibilityHidden(true)
+            Text(u.kime).font(.headline).foregroundStyle(r.yazi).lineLimit(1)
+            if !u.basili.isEmpty { Text("\(u.basili) basılı").font(.footnote.weight(.semibold)).foregroundStyle(.white).lineLimit(1).padding(.horizontal, 10).padding(.vertical, 4).background(r.mavi, in: Capsule()) }
+            Spacer(minLength: 0)
+            yakin(p, 44)
+            Dugme(ad: "Bitir", tur: .kirmizi, boy: 44, genis: false) { soru = true }
+        }
+        .padding(.leading, 18).padding(.trailing, 12)
     }
 
     private func arac<I: View>(_ ad: String, _ bas: @escaping () -> Void, @ViewBuilder _ i: () -> I) -> some View {

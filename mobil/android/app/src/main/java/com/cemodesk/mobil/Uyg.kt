@@ -60,11 +60,14 @@ object Uyg {
         internal set
     var bilgi by mutableStateOf("")
         private set
-    /** Dikeyde ve yatayda en son secilen: 1 fare yuzeyi, 0 dokunulan yere tikla. */
-    var yuzeyDikey by mutableIntStateOf(1)
-    var yuzeyYatay by mutableIntStateOf(0)
-    /** Dokunma rehberi gorunsun mu. */
+    /** 1: ekranin tamami fare yuzeyidir, 0: dokunulan yere tiklar. */
+    var yuzey by mutableIntStateOf(1)
+    /** Dikeyde goruntunun altinda ayri fare kutusu ve tik dugmeleri dursun mu. */
+    var kutu by mutableStateOf(false)
+    /** Hareketleri anlatan yazi gorunsun mu. */
     var rehber by mutableStateOf(true)
+    /** Her "Hareketleri goster"de artar: yazi zaten acikken de bastan baslasin. */
+    var goster by mutableIntStateOf(0)
     /** Arkadasi cekince ne olacagini anlatan satir; ilk cekisten sonra cikmaz. */
     var ipucu by mutableStateOf(true)
 
@@ -92,7 +95,7 @@ object Uyg {
         takma = kasa.takma
         tema = kasa.sayi("tema", 0); liste = kasa.sayi("liste", 0); sure = kasa.sayi("sure", 5); tasarruf = kasa.sayi("tasarruf", 1) == 1
         sesAcik = kasa.sayi("ses", 1) == 1; duzey = kasa.sayi("duzey", 100)
-        yuzeyDikey = kasa.sayi("yuzeyDikey", 1); yuzeyYatay = kasa.sayi("yuzeyYatay", 0); rehber = kasa.sayi("rehber", 1) == 1; ipucu = kasa.sayi("ipucu", 1) == 1
+        yuzey = kasa.sayi("yuzey", 1); kutu = kasa.sayi("kutu", 0) == 1; rehber = kasa.sayi("rehber", 1) == 1; ipucu = kasa.sayi("ipucu", 1) == 1
         ag = ctx.getSystemService(ConnectivityManager::class.java)
         oku()
         sira.execute { Cekirdek.hazirla(ctx.applicationContext); Cekirdek.kur(kasa.kimlik(), kasa.takma, cihaz) }
@@ -112,7 +115,7 @@ object Uyg {
     }
 
     fun ayarla(k: String, v: Int) {
-        when (k) { "tema" -> tema = v; "liste" -> liste = v; "sure" -> sure = v; "tasarruf" -> tasarruf = v == 1; "yuzeyDikey" -> yuzeyDikey = v; "yuzeyYatay" -> yuzeyYatay = v; "rehber" -> rehber = v == 1; "ipucu" -> ipucu = v == 1 }
+        when (k) { "tema" -> tema = v; "liste" -> liste = v; "sure" -> sure = v; "tasarruf" -> tasarruf = v == 1; "yuzey" -> yuzey = v; "kutu" -> kutu = v == 1; "rehber" -> rehber = v == 1; "ipucu" -> ipucu = v == 1 }
         if (::kasa.isInitialized) kasa.sayiYaz(k, v)
     }
 

@@ -327,10 +327,11 @@ private fun Ayarlar() {
         Secim(listOf("Hemen" to 0, "1 dk" to 1, "5 dk" to 5), Uyg.sure) { Uyg.ayarla("sure", it) }
     }
     Kart(ic = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
-        Row(Modifier.fillMaxWidth().clickable(role = Role.Switch) { Uyg.ayarla("tasarruf", if (Uyg.tasarruf) 0 else 1) }.heightIn(min = 56.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) { Yazi("Mobil internette tasarruf"); Yazi("Wi-Fi yokken daha az internet harcar", boy = 13.sp, renk = r.soluk) }
-            Box(Modifier.size(50.dp, 30.dp).clip(CircleShape).background(if (Uyg.tasarruf) r.mavi else r.kapali).padding(3.dp), if (Uyg.tasarruf) Alignment.CenterEnd else Alignment.CenterStart) { Box(Modifier.size(24.dp).clip(CircleShape).background(Color.White)) }
-        }
+        Anahtar("Mobil internette tasarruf", "Wi-Fi yokken daha az internet harcar", Uyg.tasarruf) { Uyg.ayarla("tasarruf", if (Uyg.tasarruf) 0 else 1) }
+    }
+    Kart(ara = 10.dp) {
+        Yazi("Kontrol ederken fare", kalin = FontWeight.SemiBold)
+        FareAyari()
     }
     Kart(ara = 10.dp) {
         Yazi("Görünüm", kalin = FontWeight.SemiBold)
@@ -341,7 +342,9 @@ private fun Ayarlar() {
         Yazi("Takma adın", kalin = FontWeight.SemiBold)
         Alan(ad, { ad = it.take(24); if (it.isNotBlank()) Uyg.takmaYaz(it.trim()) }, "Takma adın", Modifier.fillMaxWidth(), yukseklik = 50.dp)
     }
-    Yazi("Sürüm 0.1.0 deneme", Modifier.fillMaxWidth(), 13.sp, r.soluk, orta = true)
+    val c = androidx.compose.ui.platform.LocalContext.current
+    val surum = remember { runCatching { c.packageManager.getPackageInfo(c.packageName, 0).versionName }.getOrNull().orEmpty() }
+    Yazi("Sürüm $surum deneme", Modifier.fillMaxWidth(), 13.sp, r.soluk, orta = true)
 }
 
 @Composable

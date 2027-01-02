@@ -280,6 +280,10 @@ private struct Ayarlar: View {
             Toggle(isOn: $u.tasarruf) { VStack(alignment: .leading) { Text("Mobil internette tasarruf"); Text("Wi-Fi yokken daha az internet harcar").font(.footnote).foregroundStyle(r.soluk) } }.tint(r.mavi)
         }
         Kart(ara: 10) {
+            Text("Kontrol ederken fare").fontWeight(.semibold)
+            FareAyari()
+        }
+        Kart(ara: 10) {
             Text("Görünüm").fontWeight(.semibold)
             Secim(l: [("Telefona uy", 0), ("Açık", 1), ("Koyu", 2)], deger: $u.tema)
         }

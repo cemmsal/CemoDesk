@@ -46,6 +46,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -64,6 +65,7 @@ import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChangedIgnoreConsumed
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -73,6 +75,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -141,12 +144,10 @@ class Gorus {
 private fun komut(n: Int, v: Int = 0) { Girdi.kes(); Uyg.komut(n, v) }
 
 /** Ham dokunuslari cekirdege verir; tiklama, surukleme ve kaydirma kurallari oradadir (el.rs). */
-fun Modifier.el(yuzey: Boolean, g: Gorus) = pointerInput(yuzey) {
+fun Modifier.el(yuzey: Boolean, g: Gorus, indi: () -> Unit = {}) = pointerInput(yuzey) {
     fun ver(tur: Int, no: Int, p: Offset, t: Long): Long {
         val (x, y) = p.x / density to p.y / density
         val (sx, sy) = g.ekranda(x, y)
-        // Goruntunun disindaki siyah alana dokunmak tiklamaz.
-        if (tur == 0 && !yuzey && (sx !in 0f..1f || sy !in 0f..1f)) return 0
         return Uyg.dokun(yuzey, tur, no, x, y, sx, sy, g.w, g.h, g.w > 1f && g.buyut > 1f, t)
     }
     var son = 0L
@@ -160,7 +161,7 @@ fun Modifier.el(yuzey: Boolean, g: Gorus) = pointerInput(yuzey) {
                     son = c.uptimeMillis
                     // Sistem hareketi dokunusu elimizden alirsa tiklama sayilmaz.
                     val tur = when { c.changedToDownIgnoreConsumed() -> 0; c.changedToUpIgnoreConsumed() -> if (c.isConsumed) 3 else 2; c.positionChangedIgnoreConsumed() -> 1; else -> continue }
-                    if (tur == 0) Girdi.kes()
+                    if (tur == 0) { Girdi.kes(); indi() }
                     val r = ver(tur, c.id.value.toInt(), c.position, c.uptimeMillis)
                     c.consume()
                     if (r != 0L) { oran *= (r shr 32) / 4096f; dx += (r shr 16).toShort() / 16f; dy += r.toShort() / 16f }
@@ -206,9 +207,11 @@ private fun RowScope.FareDugmesi(ad: String, no: Int, pay: Float, dolu: Boolean)
 }
 
 private val TUTULAN = listOf("Ctrl", "Shift", "Alt")
+/** Basili tutulan tuslarin adi: "Ctrl + Alt". */
+fun tutulanlar() = TUTULAN.filterIndexed { i, _ -> Uyg.d.tutulan shr i and 1 == 1 }.joinToString(" + ")
 fun kontrolDurumu(): String {
-    val t = TUTULAN.filterIndexed { i, _ -> Uyg.d.tutulan shr i and 1 == 1 }
-    return if (!Uyg.d.kontrol) (if (Uyg.d.istek == "bekliyor") "İzin bekleniyor" else "Yalnızca izliyorsun") else if (t.isEmpty()) "Kontrol sende" else "Kontrol sende, ${t.joinToString(" + ")} basılı"
+    val t = tutulanlar()
+    return if (!Uyg.d.kontrol) (if (Uyg.d.istek == "bekliyor") "İzin bekleniyor" else "Yalnızca izliyorsun") else if (t.isEmpty()) "Kontrol sende" else "Kontrol sende, $t basılı"
 }
 
 /** Girdi calismiyorsa nedeni; PC'deki uyarilarla ayni. */
@@ -226,47 +229,26 @@ fun BoxScope.Bilgi() {
     if (s.isNotEmpty()) Yazi(s, Modifier.align(Alignment.TopCenter).padding(10.dp).widthIn(max = 420.dp).clip(RoundedCornerShape(18.dp)).background(Color(0xE0080B12)).padding(horizontal = 14.dp, vertical = 8.dp), 13.sp, Color.White, FontWeight.SemiBold, orta = true, satir = 4)
 }
 
-/** Dikeyde goruntunun altindaki her sey. */
+/** Dikeyde goruntunun altindaki her sey. Fare kutusu kapaliyken yalnizca menu: kalan yerin tamami goruntunun ve fare yuzeyinindir. */
 @Composable
 fun ColumnScope.KontrolAlti(k: Kumanda, g: Gorus) {
-    val yuzey = Uyg.yuzeyDikey == 1
     if (k.alt == "klavye") {
-        Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp), Arrangement.spacedBy(10.dp)) {
-            Dugme("Kısayollar", Modifier.weight(1f), LocalRenk.current.yumusak, LocalRenk.current.yazi, ikon = Simge.eylem, boy = 46.dp) { k.kisayol = true }
-            Dugme("Yapıştır", Modifier.weight(1f), LocalRenk.current.yumusak, LocalRenk.current.yazi, ikon = Simge.yapistir, boy = 46.dp, bas = yapistirici(k))
-            Yuvarlak("Klavyeyi kapat", LocalRenk.current.yumusak, 46.dp, { k.alt = "" }) { Ikon(Simge.casagi) }
-        }
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) { if (maxHeight >= 70.dp) Yuzey(g, Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp)) }
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) { if (Uyg.kutu && maxHeight >= 70.dp) Yuzey(g, Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp)) }
         Serit(k, Modifier.windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)))
         return
     }
     if (k.alt == "tuslar") return Tuslar(k, Modifier.weight(1f))
     val r = LocalRenk.current
-    Column(Modifier.weight(1f).padding(start = 16.dp, end = 16.dp, top = 14.dp), Arrangement.spacedBy(12.dp)) {
-        Secim(listOf("Fare yüzeyi" to 1, "Dokun" to 0), Uyg.yuzeyDikey) { Uyg.ayarla("yuzeyDikey", it) }
-        if (yuzey) {
-            Row(Modifier.weight(1f), Arrangement.spacedBy(10.dp)) {
-                Yuzey(g, Modifier.weight(1f).fillMaxHeight())
-                Column(Modifier.width(52.dp).fillMaxHeight().clip(CircleShape).background(r.kart).border(1.dp, r.cizgi, CircleShape)) {
-                    for ((ad, yol, v) in listOf(Triple("Yukarı kaydır", Simge.cyukari, 120), Triple("Aşağı kaydır", Simge.casagi, -120))) Box(Modifier.weight(1f).fillMaxWidth().yinele(ad) { komut(Cekirdek.TEKER, v and 0xffff) }, Alignment.Center) { Ikon(yol) }
-                }
+    if (!Uyg.kutu) Spacer(Modifier.weight(1f)) else Column(Modifier.weight(1f).padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp), Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.weight(1f), Arrangement.spacedBy(10.dp)) {
+            Yuzey(g, Modifier.weight(1f).fillMaxHeight())
+            Column(Modifier.width(52.dp).fillMaxHeight().clip(CircleShape).background(r.kart).border(1.dp, r.cizgi, CircleShape)) {
+                for ((ad, yol, v) in listOf(Triple("Yukarı kaydır", Simge.cyukari, 120), Triple("Aşağı kaydır", Simge.casagi, -120))) Box(Modifier.weight(1f).fillMaxWidth().yinele(ad) { komut(Cekirdek.TEKER, v and 0xffff) }, Alignment.Center) { Ikon(yol) }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { FareDugmesi("Sol tık", 0, 13f, true); FareDugmesi("Sağ tık", 1, 7f, false) }
-        } else Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
-            if (Uyg.rehber) Kart(ic = PaddingValues(horizontal = 16.dp, vertical = 2.dp)) {
-                REHBER.forEachIndexed { i, (ad, ne, yol) ->
-                    if (i > 0) Cizgi()
-                    Row(Modifier.heightIn(min = 50.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
-                        Box(Modifier.size(36.dp).clip(CircleShape).background(r.yumusak), Alignment.Center) { Ikon(yol, 20.dp, r.simge) }
-                        Yazi(ad, Modifier.weight(1f), 15.sp, kalin = FontWeight.SemiBold)
-                        Yazi(ne, boy = 14.sp, renk = r.soluk)
-                    }
-                }
-            }
-            Dugme(if (Uyg.rehber) "Anladım, gizle" else "Hareketleri göster", zemin = Color.Transparent, renk = r.simge, boy = 44.dp) { Uyg.ayarla("rehber", if (Uyg.rehber) 0 else 1) }
         }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { FareDugmesi("Sol tık", 0, 13f, true); FareDugmesi("Sağ tık", 1, 7f, false) }
     }
-    Column(Modifier.navigationBarsPadding().padding(16.dp)) {
+    Column(Modifier.navigationBarsPadding().padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp)) {
         Kart(kose = 28.dp, ic = PaddingValues(horizontal = 6.dp, vertical = 10.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Arac("Kontrol", { Uyg.izlemeyeDon() }, Modifier.weight(1f), secili = true) { Ikon(Simge.imlec, renk = Color.White) }
@@ -278,10 +260,34 @@ fun ColumnScope.KontrolAlti(k: Kumanda, g: Gorus) {
     }
 }
 
-private val REHBER = listOf(
-    Triple("Dokun", "Tıklar. Çift dokun: açar", Simge.tikla), Triple("Çift dokunup tut", "Sürükler", Simge.surukle), Triple("Basılı tut", "Sağ tıklar", Simge.basiliTut),
-    Triple("İki parmakla gezdir", "Sayfa kayar", Simge.kaydir), Triple("İki parmağı aç", "Yakınlaşır", Simge.parmakAc),
-)
+/** Alttaki menunun boyu, kenar bosluklariyla. */
+val CUBUK = 110.dp
+
+/** Ilk kullanimda goruntunun altindaki bos yerde durur, dokunusu engellemez; ilk dokunustan biraz sonra gider. */
+@Composable
+fun Hareketler(m: Modifier) {
+    val r = LocalRenk.current
+    val l = (if (Uyg.yuzey == 1) listOf(Triple("Gezdir", "Fare oynar", Simge.imlec)) else emptyList()) + listOf(
+        Triple("Dokun", "Tıklar", Simge.tikla), Triple("Basılı tut", "Sağ tıklar", Simge.basiliTut), Triple("Çift dokunup gezdir", "Sürükler", Simge.surukle),
+        Triple("İki parmakla gezdir", "Sayfa kayar", Simge.kaydir), Triple("İki parmağı aç", "Yakınlaşır", Simge.parmakAc),
+    )
+    val y = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(y.density, y.fontScale.coerceAtMost(1.15f))) {
+        Column(m.width(290.dp), Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
+            for ((ad, ne, yol) in l) Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Ikon(yol, 18.dp, r.simge); Yazi(ad, Modifier.weight(1f), 14.sp, kalin = FontWeight.SemiBold, satir = 1); Yazi(ne, boy = 14.sp, renk = r.soluk, satir = 1)
+            }
+        }
+    }
+}
+
+/** Fareyi nasil kullanmak istedigi; hem Ayarlar'da hem baglantida Eylemler'de. */
+@Composable
+fun FareAyari(kisa: Boolean = false) {
+    Secim(listOf("Gezdirerek" to 1, "Dokunarak" to 0), Uyg.yuzey) { Uyg.ayarla("yuzey", it) }
+    if (!kisa) Yazi(if (Uyg.yuzey == 1) "Ekranın tamamı fare yüzeyi olur. Parmağını nerede gezdirirsen gezdir, fare oynar." else "Bilgisayarın ekranında dokunduğun yere tıklar.", boy = 14.sp, renk = LocalRenk.current.soluk)
+    Anahtar("Fare kutusu ve tık düğmeleri", "Telefon dikken görüntünün altında durur", Uyg.kutu) { Uyg.ayarla("kutu", if (Uyg.kutu) 0 else 1) }
+}
 
 @Composable
 private fun Yuzey(g: Gorus, m: Modifier) {
@@ -340,6 +346,7 @@ fun Serit(k: Kumanda, m: Modifier = Modifier, uzun: Boolean = false) {
     val r = LocalRenk.current
     Row(m.fillMaxWidth().background(r.kart).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(r.yumusak).clickable(role = Role.Button) { k.kisayol = true }.semantics { contentDescription = "Kısayollar" }, Alignment.Center) { Ikon(Simge.eylem, 20.dp, r.simge) }
             repeat(3) { TutTusu(it, k, Modifier) }
             val gen = Modifier.widthIn(min = 48.dp)
             DuzTus("Win", Tus.WIN, gen); DuzTus("Esc", Tus.ESC, gen); DuzTus("Tab", Tus.TAB, gen)
@@ -350,7 +357,8 @@ fun Serit(k: Kumanda, m: Modifier = Modifier, uzun: Boolean = false) {
                 repeat(12) { DuzTus("F${it + 1}", Tus.F1 + it, gen, cerceve = true) }
             }
         }
-        if (uzun) Yuvarlak("Kapat", Color.Transparent, 48.dp, { k.alt = "" }) { Ikon(Simge.casagi) } else Yuvarlak("Özel tuşlar", Color.Transparent, 48.dp, { k.alt = "tuslar" }) { Ikon(Simge.tuslar) }
+        if (!uzun) Yuvarlak("Özel tuşlar", Color.Transparent, 44.dp, { k.alt = "tuslar" }) { Ikon(Simge.tuslar) }
+        Yuvarlak("Kapat", Color.Transparent, 44.dp, { k.alt = "" }) { Ikon(Simge.casagi) }
     }
 }
 
@@ -387,7 +395,7 @@ fun BoxScope.Raf(k: Kumanda, m: Modifier, don: () -> Unit) {
             Box(Modifier.size(44.dp).clip(CircleShape).background(if (on) Koyu.mavi else Koyu.yumusak), Alignment.Center) { Ikon(yol, renk = Color.White) }
             Yazi(ad, boy = 11.sp, renk = Color.White, satir = 1)
         }
-        Oge("Fare", Simge.imlec, Uyg.yuzeyYatay == 1) { Uyg.ayarla("yuzeyYatay", 1 - Uyg.yuzeyYatay); Uyg.soyle(if (Uyg.yuzeyYatay == 1) "Parmağını gezdir, fare oynar" else "Dokunduğun yere tıklar") }
+        Oge("Fare", Simge.imlec, Uyg.yuzey == 1) { Uyg.ayarla("yuzey", 1 - Uyg.yuzey); Uyg.soyle(if (Uyg.yuzey == 1) "Parmağını gezdir, fare oynar" else "Dokunduğun yere tıklar") }
         Oge("Klavye", Simge.klavye, false, klavyeAc(k))
         Oge("Tuşlar", Simge.tuslar, k.alt == "tuslar") { k.alt = if (k.alt == "tuslar") "" else "tuslar" }
         Oge("Eylemler", Simge.eylem, false) { k.eylem = true }
@@ -448,6 +456,11 @@ fun BoxScope.KontrolPencereleri(k: Kumanda, yatay: Boolean) {
                     Ikon(yol, 21.dp, r.simge); Yazi(ad, Modifier.weight(1f), satir = 1); Yazi("Ctrl $h", boy = 13.sp, renk = r.soluk)
                 }
             }
+            Cizgi()
+            val telefondan = yapistirici(k)
+            Row(Modifier.fillMaxWidth().height(46.dp).clip(RoundedCornerShape(16.dp)).clickable(role = Role.Button) { k.kisayol = false; telefondan() }.padding(horizontal = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                Ikon(Simge.yapistir, 21.dp, r.simge); Yazi("Telefondan yapıştır", satir = 1)
+            }
         }
     }
     if (k.eylem) {
@@ -474,6 +487,11 @@ fun BoxScope.KontrolPencereleri(k: Kumanda, yatay: Boolean) {
                 Arac(if (!Uyg.d.ses) "Ses yok" else if (Uyg.sesVar) "Ses açık" else "Ses kapalı", { if (!Uyg.d.ses) { k.eylem = false; Uyg.soyle("Bilgisayarın sesi paylaşılmıyor. Orada üstteki Ses'e basılınca gelir.", 4000) } else if (Uyg.duzey == 0) Uyg.sesDuzeyi(100) else Uyg.sesAc(!Uyg.sesAcik) }, Modifier.weight(1f), Uyg.sesVar, 2) { Ikon(if (Uyg.sesVar) Simge.ses else Simge.sessiz, renk = if (Uyg.sesVar) Color.White else r.yazi) }
                 Arac("Sohbet", { k.eylem = false; Uyg.izlemeyeDon() }, Modifier.weight(1f), satir = 2) { Ikon(Simge.mesaj) }
             }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Yazi("Fare", Modifier.weight(1f), 14.sp, r.soluk)
+                if (!yatay && !Uyg.kutu) Yazi("Hareketleri göster", Modifier.clip(CircleShape).clickable(role = Role.Button) { k.eylem = false; k.alt = ""; Uyg.ayarla("rehber", 1); Uyg.goster++ }.padding(horizontal = 12.dp, vertical = 10.dp), 14.sp, r.simge, FontWeight.SemiBold)
+            }
+            FareAyari(kisa = true)
             Dugme("Kontrolü bırak, izlemeye dön", Modifier.fillMaxWidth(), r.yumusak, r.yazi, boy = 52.dp) { k.eylem = false; Uyg.izlemeyeDon() }
         }
     }

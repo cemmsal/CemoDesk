@@ -26,7 +26,7 @@ BEKLE=6 cek 11-yatay $E=izle $V="$K" SIMCTL_CHILD_CEMO_YATAY=1
 BEKLE=6 cek 12-dikey-gizli $E=izle $V="$K" SIMCTL_CHILD_CEMO_GIZLI=1
 BEKLE=6 cek 13-kopuk $E=kopuk $V="$K"
 BEKLE=6 cek 14-kalite $E=izle $V="$K" SIMCTL_CHILD_CEMO_PANEL=1
-for a in yuzey dokun klavye tuslar eylem yapistir istek ret; do BEKLE=6 cek 20-kontrol-$a $E=kontrol $V="$K" SIMCTL_CHILD_CEMO_ALT=$a; done
+for a in yuzey kutu dokun klavye tuslar eylem yapistir istek ret; do BEKLE=6 cek 20-kontrol-$a $E=kontrol $V="$K" SIMCTL_CHILD_CEMO_ALT=$a; done
 BEKLE=6 cek 21-kontrol-acik $E=kontrol $T=1 $V="$K"
 for a in yok klavye tuslar eylem istek; do BEKLE=6 cek 22-yatay-kontrol-$a $E=kontrol $V="$K" SIMCTL_CHILD_CEMO_ALT=$a SIMCTL_CHILD_CEMO_YATAY=1; done
 # Gercek cekirdek: uygulama ornek olmadan acilinca cokmemeli ve aga baglanmali.

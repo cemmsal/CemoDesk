@@ -4,7 +4,10 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -32,11 +35,11 @@ abstract class Taban {
     protected fun basYazi(s: String) { c.onNodeWithText(s).performTouchInput { click() }; ilerle() }
     protected fun ilerle() = repeat(2) { c.runOnUiThread { androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications() }; c.mainClock.advanceTimeBy(300) }
 
-    protected fun cek(ad: String, d: Durum = Durum(1, 0, true), tema: Int = 2, sekme: Int = 0, l: List<Arkadas> = kisiler, takma: String = "Deniz", kapandi: Boolean = false, yatay: Boolean = false, liste: Int = 0, kontrolde: Boolean = false, dokunarak: Boolean = false, once: () -> Unit = {}) {
+    protected fun cek(ad: String, d: Durum = Durum(1, 0, true), tema: Int = 2, sekme: Int = 0, l: List<Arkadas> = kisiler, takma: String = "Deniz", kapandi: Boolean = false, yatay: Boolean = false, liste: Int = 0, kontrolde: Boolean = false, dokunarak: Boolean = false, kutu: Boolean = false, once: () -> Unit = {}) {
         if (yatay) RuntimeEnvironment.setQualifiers("w844dp-h390dp-land-xhdpi")
         Uyg.d = d; Uyg.tema = tema; Uyg.liste = liste; Uyg.sekme = sekme; Uyg.arkadaslar = l; Uyg.takma = takma; Uyg.kapandi = kapandi; Uyg.kime = "Mert"
         Uyg.olcum = Olcum(58, 41, 9.4f, 212)
-        Uyg.kontrolde = kontrolde; Uyg.soyle(""); Uyg.rehber = true; Uyg.ipucu = true; Uyg.yuzeyDikey = if (dokunarak) 0 else 1; Uyg.yuzeyYatay = if (dokunarak) 0 else 1
+        Uyg.kontrolde = kontrolde; Uyg.soyle(""); Uyg.rehber = true; Uyg.ipucu = true; Uyg.yuzey = if (dokunarak) 0 else 1; Uyg.kutu = kutu
         giden.clear()
         Uyg.imlec = { (30000L shl 16) or 26000L }
         Uyg.komut = { n, v -> giden += "$n:$v" }; Uyg.metin = { giden += "metin:$it" }; Uyg.yapistir = { giden += "yapistir:$it" }
@@ -93,12 +96,40 @@ class EkranResmi : Taban() {
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w390dp-h844dp-port-xhdpi")
 class KontrolResmi : Taban() {
-    @Test fun kontrolYuzey() { cek("20-kontrol", sende, kontrolde = true) { bas("Sağ tık"); c.onNodeWithContentDescription("Fare yüzeyi").performTouchInput { click() } }; org.junit.Assert.assertEquals(listOf("12:3", "12:2"), giden.take(2)); org.junit.Assert.assertTrue("$giden", giden.any { it.startsWith("dokun:true:0") } && giden.any { it.startsWith("dokun:true:2") }) }
+    private val ekran get() = c.onNodeWithContentDescription("Bilgisayarın ekranı")
+
+    /** Goruntu tam sigar, kalan yerin tamami fare yuzeyidir: siyah alana dokunmak da sayilir. */
+    @Test fun kontrolTam() {
+        cek("20-kontrol", sende, kontrolde = true)
+        c.onNodeWithText("Gezdir").assertExists()
+        ekran.performTouchInput { click(androidx.compose.ui.geometry.Offset(width * .5f, height * .95f)) }
+        org.junit.Assert.assertTrue("$giden", giden.size == 2 && giden.all { it.startsWith("dokun:true") && it.endsWith(":false") })
+        org.junit.Assert.assertEquals(390f, son[2], .5f)
+        val b = ekran.fetchSemanticsNode().size
+        org.junit.Assert.assertTrue("$b", b.width == 780 && b.height > 1100)
+        // Hareketleri anlatan yazi okunacak kadar durur, sonra bir daha cikmaz.
+        ilerle(); org.junit.Assert.assertTrue(Uyg.rehber)
+        c.mainClock.advanceTimeBy(6200); ilerle()
+        org.junit.Assert.assertFalse(Uyg.rehber)
+        c.onNodeWithText("Gezdir").assertDoesNotExist()
+    }
+    /** Yazi zaten acikken de yeniden istenebilir: goruntu sigar, sure bastan baslar. */
+    @Test fun hareketleriGoster() {
+        cek("20e-yeniden", sende, kontrolde = true) { bas("Görüntüyü büyüt"); ekran.performTouchInput { click(center) } }
+        c.mainClock.advanceTimeBy(4000); basYazi("Eylemler")
+        c.onNodeWithText("Hareketleri göster").performScrollTo().performClick(); ilerle()
+        c.onNodeWithContentDescription("Görüntüyü büyüt").assertExists(); c.onNodeWithText("Gezdir").assertExists()
+        c.mainClock.advanceTimeBy(7000); ilerle()
+        org.junit.Assert.assertTrue(Uyg.rehber)
+    }
+    @Test fun kontrolKutu() { cek("20b-kutu", sende, kontrolde = true, kutu = true) { bas("Sağ tık"); c.onNodeWithContentDescription("Fare yüzeyi").performTouchInput { click() } }; org.junit.Assert.assertEquals(listOf("12:3", "12:2"), giden.take(2)); org.junit.Assert.assertTrue("$giden", giden.any { it.startsWith("dokun:true:0") } && giden.any { it.startsWith("dokun:true:2") }) }
     @Test fun kontrolAcik() = cek("21-kontrol-acik", sende.copy(tutulan = 1), tema = 1, kontrolde = true)
     /** Ekranin ortasina dokunmak bilgisayarin ortasina gider; buyutunce de. */
     @Test fun kontrolDokun() {
         cek("22-dokun", sende, kontrolde = true, dokunarak = true) { c.onNodeWithContentDescription("Bilgisayarın ekranı").performTouchInput { click(androidx.compose.ui.geometry.Offset(width * .25f, height * .5f)) } }
-        org.junit.Assert.assertEquals(listOf("dokun:false:0:0.25:0.50:false", "dokun:false:2:0.25:0.50:false"), giden)
+        // Siyah alan da cekirdege gider; orada tiklamadigi el.rs testinde.
+        ekran.performTouchInput { click(androidx.compose.ui.geometry.Offset(width * .25f, height * .97f)) }
+        org.junit.Assert.assertEquals(listOf("dokun:false:0:0.25:0.50:false", "dokun:false:2:0.25:0.50:false"), giden.take(2))
     }
     @Test fun kontrolBuyuk() {
         cek("23-buyuk", sende, kontrolde = true, dokunarak = true) { bas("Görüntüyü büyüt"); giden.clear(); c.onNodeWithContentDescription("Bilgisayarın ekranı").performTouchInput { click(center) } }
@@ -106,7 +137,7 @@ class KontrolResmi : Taban() {
     }
     @Test fun klavye() { cek("24-klavye", sende.copy(tutulan = 1), kontrolde = true) { basYazi("Klavye") }; c.onNodeWithText("Esc").performTouchInput { click() }; ilerle(); org.junit.Assert.assertTrue("$giden", "14:4" in giden) }
     @Test fun klavyeEski() { cek("24b-klavye-eski", sende.copy(yazar = false), kontrolde = true) { basYazi("Klavye") }; c.onNodeWithText("güncellemek", substring = true).assertExists() }
-    @Test fun kisayol() { cek("25-kisayol", sende, kontrolde = true) { basYazi("Klavye"); basYazi("Kısayollar") }; basYazi("Kopyala"); org.junit.Assert.assertTrue("$giden", "16:3" in giden) }
+    @Test fun kisayol() { cek("25-kisayol", sende, kontrolde = true) { basYazi("Klavye"); bas("Kısayollar") }; basYazi("Kopyala"); org.junit.Assert.assertTrue("$giden", "16:3" in giden) }
     @Test fun tuslar() { cek("26-tuslar", sende, tema = 1, kontrolde = true) { basYazi("Tuşlar") }; basYazi("F5"); basYazi("Home"); basYazi("Ctrl"); org.junit.Assert.assertEquals(listOf("14:22", "14:13", "15:0"), giden) }
     @Test fun eylemler() { cek("27-eylemler", sende, kontrolde = true) { basYazi("Eylemler") }; basYazi("Görev Yöneticisi"); org.junit.Assert.assertEquals(listOf("16:1"), giden) }
     @Test fun yapistir() {
@@ -121,6 +152,17 @@ class KontrolResmi : Taban() {
     @Test fun yatayTuslar() = cek("32-yatay-tuslar", sende.copy(engel = 1), kontrolde = true, yatay = true) { basYazi("Tuşlar") }
     @Test fun yatayKlavye() = cek("33-yatay-klavye", sende, kontrolde = true, yatay = true) { basYazi("Klavye") }
     @Test fun yatayEylem() = cek("34-yatay-eylem", sende, kontrolde = true, yatay = true) { basYazi("Eylemler") }
+    /** Karartilan ekranin hicbir yeri gorunmez: perde goruntunun penceresini butunuyle orter. */
+    @Test fun karartinca() {
+        cek("20d-karartti", sende.copy(gizli = true), kontrolde = true)
+        fun yer(n: androidx.compose.ui.test.SemanticsNodeInteraction) = n.fetchSemanticsNode().boundsInRoot
+        val (p, e) = yer(c.onNodeWithTag("perde")) to yer(ekran)
+        org.junit.Assert.assertTrue("$p $e", p.left <= e.left && p.top <= e.top && p.right >= e.right && p.bottom >= e.bottom)
+    }
+    @Test fun yatayYuzey() = cek("31b-yatay-yuzey", sende, kontrolde = true, yatay = true)
+    @Test fun kutuKlavye() = cek("24c-kutu-klavye", sende, kontrolde = true, kutu = true) { basYazi("Klavye") }
+    @Test fun kontrolBasili() = cek("20c-basili", sende.copy(tutulan = 5), tema = 1, kontrolde = true) { bas("Görüntüyü büyüt") }
+    @Test fun kutuAyari() { cek("27b-eylem-kutu", sende, kontrolde = true) { basYazi("Eylemler") }; basYazi("Fare kutusu ve tık düğmeleri"); org.junit.Assert.assertTrue(Uyg.kutu); c.onNodeWithContentDescription("Sağ tık").assertExists() }
     @Test fun yatayIzin() = cek("35-yatay-izin", izliyor.copy(istenir = true, istek = "bekliyor"), kontrolde = true, yatay = true)
     @Test @Config(qualifiers = "w360dp-h640dp-port-xhdpi") fun kucukTelefon() = cek("36-kucuk", sende, kontrolde = true)
     @Test @Config(qualifiers = "w360dp-h640dp-port-xhdpi", fontScale = 1.3f) fun buyukYazi() = cek("37-buyuk-yazi", sende, kontrolde = true) { basYazi("Eylemler") }

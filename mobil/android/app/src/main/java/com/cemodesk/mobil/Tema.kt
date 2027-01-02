@@ -39,6 +39,8 @@ import androidx.compose.ui.graphics.vector.toPath
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -144,6 +146,15 @@ fun Dugme(s: String, m: Modifier = Modifier, zemin: Color = LocalRenk.current.ma
 @Composable
 fun Yuvarlak(ad: String, zemin: Color, boy: Dp = 50.dp, bas: () -> Unit, ic: @Composable () -> Unit) =
     Box(Modifier.size(boy).clip(CircleShape).background(zemin).clickable(role = Role.Button, onClick = bas).semantics { contentDescription = ad }, Alignment.Center) { ic() }
+
+@Composable
+fun Anahtar(ad: String, ne: String, acik: Boolean, bas: () -> Unit) {
+    val r = LocalRenk.current
+    Row(Modifier.fillMaxWidth().clickable(role = Role.Switch, onClick = bas).semantics { toggleableState = ToggleableState(acik) }.heightIn(min = 56.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) { Yazi(ad); Yazi(ne, boy = 13.sp, renk = r.soluk) }
+        Box(Modifier.size(50.dp, 30.dp).clip(CircleShape).background(if (acik) r.mavi else r.kapali).padding(3.dp), if (acik) Alignment.CenterEnd else Alignment.CenterStart) { Box(Modifier.size(24.dp).clip(CircleShape).background(Color.White)) }
+    }
+}
 
 @Composable
 fun Kart(m: Modifier = Modifier, kose: Dp = 22.dp, ic: PaddingValues = PaddingValues(16.dp), ara: Dp = 0.dp, icerik: @Composable ColumnScope.() -> Unit) {

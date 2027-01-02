@@ -14,6 +14,7 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -33,6 +34,8 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.wrapContentSize
@@ -42,7 +45,6 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.unit.LayoutDirection
-import kotlinx.coroutines.awaitCancellation
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -70,17 +72,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Density
@@ -92,10 +97,17 @@ import kotlinx.coroutines.delay
 
 private val Gecis = tween<Dp>(250)
 
+@Composable
+fun Izle(ana: Ana?) {
+    // Kontrolde ekranin tamami fare yuzeyidir: goruntunun cevresi, acik gorunumde de koyudur.
+    val dolu = Uyg.kontrolde && !Uyg.d.oda && Uyg.d.kontrol && !Uyg.kutu
+    CompositionLocalProvider(LocalRenk provides if (dolu) Koyu else LocalRenk.current) { Ekran(ana, dolu) }
+}
+
 /** Goruntu tek bir yuzeydedir; telefon donse de menuler gizlense de yalnizca yeri degisir. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun Izle(ana: Ana?) = BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
+private fun Ekran(ana: Ana?, dolu: Boolean) = BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
     val r = LocalRenk.current
     val (en, boy) = maxWidth to maxHeight
     val yatay = en > boy
@@ -112,28 +124,41 @@ fun Izle(ana: Ana?) = BoxWithConstraints(Modifier.fillMaxSize().background(Color
     val sende = kontrol && Uyg.d.kontrol
     val klavye = sende && k.alt == "klavye"
 
-    LaunchedEffect(menu, yatay, kontrol) { ana?.ekran(true, yatay || !menu); if (kontrol) menu = true; if (!yatay && menu) g.sifirla() }
+    LaunchedEffect(menu, yatay, kontrol, dolu) { ana?.ekran(true, yatay || !menu || dolu); if (kontrol) menu = true; if (!yatay && menu) g.sifirla() }
     LaunchedEffect(sende) { if (!sende) while (k.geri()) { } }
-    // Yazarken harfler okunsun: dikeyde goruntu buyur ve imleci izler.
-    LaunchedEffect(klavye, yatay) { if (klavye && !yatay && g.buyut == 1f) { g.yakinlas(2f); imlecYeri(Uyg.imlec())?.let { g.izle(it.first, it.second) }; try { awaitCancellation() } finally { g.sifirla() } } }
+    val yuzey = Uyg.yuzey == 1
+    // Hareketleri anlatan yazi: okunsun diye ilk dokunustan sonra biraz daha durur.
+    var dokunuldu by remember { mutableStateOf(false) }
+    LaunchedEffect(Uyg.rehber, Uyg.goster) { if (Uyg.rehber) { dokunuldu = false; if (dolu) g.sifirla() } }
+    LaunchedEffect(dokunuldu) { if (dokunuldu && Uyg.rehber) { delay(6000); Uyg.ayarla("rehber", 0) } }
     // Yatayda menuler dokunulmazsa 4 saniyede kendiliginden gizlenir.
     LaunchedEffect(menu, yatay, panel, soru, dokunma, kontrol) { if (menu && yatay && !panel && !soru && !kontrol) { delay(4000); menu = false } }
     BackHandler { when { panel -> panel = false; soru -> soru = false; k.geri() -> {}; kontrol && !yatay -> Uyg.izlemeyeDon(); yatay -> ana?.yon(false); else -> soru = true } }
 
     val ust = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
+    val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val ime = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
     val (solk, kesik) = WindowInsets.displayCutout.asPaddingValues().let { it.calculateLeftPadding(LayoutDirection.Ltr) to it.calculateRightPadding(LayoutDirection.Ltr) }
-    val (tw, th) = if (en / boy > oran) boy * oran to boy else en to en / oran
+    val bas = if (dolu) 56.dp else BAS
+    // Ekranin tamami fare yuzeyiyken pencere, ust satirla menu arasindaki butun yerdir; goruntu ortasinda tam durur, buyuyunce doldurur.
+    val tum = !yatay && dolu && k.alt != "tuslar"
     val altta = !yatay && (menu || kontrol)
     // Yatay kontrolde sagda dugmeler, altta tuslar durur; goruntu kalan yere sigar. Klavyeyle birlikte enine dolar, imleci izler.
     val dar = yatay && sende
     val px = if (dar) solk else 0.dp
     val pen = if (!dar) en else en - solk - kesik - if (klavye) 0.dp else RAF
-    val peh = if (!dar) (if (altta) th else boy) else if (klavye) (boy - ime - SERIT).coerceAtLeast(60.dp) else if (k.alt == "tuslar") boy - SERIT else boy
-    val (gw, gh) = if (!dar) tw to th else if (klavye || pen / peh <= oran) pen to pen / oran else peh * oran to peh
+    val kalan = boy - ust - bas
+    // Dik duran monitorde goruntu, altindaki menulere yer birakir.
+    val peh = if (!dar) (if (tum) (kalan - if (klavye) maxOf(ime, nav) + SERIT else nav + CUBUK).coerceAtLeast(60.dp) else if (altta) minOf(en / oran, kalan / 2) else boy) else if (klavye) (boy - ime - SERIT).coerceAtLeast(60.dp) else if (k.alt == "tuslar") boy - SERIT else boy
+    val (gw, gh) = if ((dar && klavye) || pen / peh <= oran) pen to pen / oran else peh * oran to peh
     SideEffect { g.yerles(pen.value, peh.value, gw.value, gh.value) }
+    // Yaziya yer yoksa kisaca ustte soylenir.
+    val yersiz = dolu && Uyg.rehber && k.alt.isEmpty() && (yatay || (peh - gh) / 2 < ANLAT)
+    LaunchedEffect(yersiz, Uyg.goster) { if (yersiz) Uyg.soyle(if (yuzey) "Parmağını gezdir, fare oynar. Dokun, tıklar." else "Dokunduğun yere tıklar.", 4000) }
+    // Pencere kuculunce (klavye) imlec goruntunun disinda kalmasin.
+    LaunchedEffect(peh, sende) { if (sende) imlecYeri(Uyg.imlec())?.let { g.izle(it.first, it.second) } }
     if (altta) Box(Modifier.fillMaxSize().background(r.zemin))
-    val gy by animateDpAsState(if (altta) ust + BAS else 0.dp, Gecis, label = "y")
+    val gy by animateDpAsState(if (altta) ust + bas else 0.dp, Gecis, label = "y")
 
     // Goruntu
     val (w, h) = gw * g.buyut to gh * g.buyut
@@ -141,9 +166,13 @@ fun Izle(ana: Ana?) = BoxWithConstraints(Modifier.fillMaxSize().background(Color
         // Pencereden buyuk olabilir: olcusu pencereyle sinirlanmaz.
         Box(Modifier.offset((pen - w) / 2 + g.x.dp, (peh - h) / 2 + g.y.dp).wrapContentSize(Alignment.TopStart, unbounded = true).size(w, h)) {
             if (ana != null) Yuzey { a, b -> ana.runOnUiThread { oran = a.toFloat() / b } } else Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF6A568F), Color(0xFF2F5D8C)))))
-            if (!Uyg.d.oda) Imlec(Modifier.fillMaxSize()) { x, y -> if (sende && (klavye || (if (yatay) Uyg.yuzeyYatay else Uyg.yuzeyDikey) == 1)) g.izle(x, y) }
+            if (!Uyg.d.oda) Imlec(Modifier.fillMaxSize(), if (sende) 1.35f else 1f) { x, y -> if (sende && (klavye || yuzey)) g.izle(x, y) }
         }
-        if (sende) Box(Modifier.fillMaxSize().semantics { contentDescription = "Bilgisayarın ekranı" }.el((if (yatay) Uyg.yuzeyYatay else Uyg.yuzeyDikey) == 1, g))
+        val bos = (peh - gh) / 2
+        val anlat by animateFloatAsState(if (dolu && !yatay && Uyg.rehber && k.alt.isEmpty() && g.buyut == 1f && bos >= ANLAT) 1f else 0f, tween(250), label = "anlat")
+        if (anlat > 0f) Hareketler(Modifier.align(Alignment.BottomCenter).height(bos).alpha(anlat))
+        // Kenardan baslayan hareket de farenindir, Android'in geri hareketi sayilmaz.
+        if (sende) Box(Modifier.fillMaxSize().systemGestureExclusion().semantics { contentDescription = "Bilgisayarın ekranı" }.el(yuzey, g) { if (dolu) dokunuldu = true })
         if (kontrol) Bilgi()
     }
     if (!kontrol) Box(Modifier.fillMaxSize().semantics { contentDescription = "Menüleri göster ya da gizle" }
@@ -154,7 +183,7 @@ fun Izle(ana: Ana?) = BoxWithConstraints(Modifier.fillMaxSize().background(Color
             if (!altta) detectTransformGestures { o, p, z, _ -> g.kaydir(z, p.x / density, p.y / density, o.x / density, o.y / density) }
         })
     val durum = when { Uyg.d.asama == "kopuk" -> "Yeniden bağlanıyor"; Uyg.d.gizli -> "Ekranını kararttı"; else -> null }
-    if (durum != null) Box(Modifier.offset(px, if (altta) gy else 0.dp).size(pen, if (altta) gh else peh).background(Color(if (Uyg.d.gizli) 0xFF0B0F16 else 0xC8080B12)), Alignment.Center) {
+    if (durum != null) Box(Modifier.offset(px, if (altta) gy else 0.dp).size(pen, peh).semantics { testTag = "perde" }.background(Color(if (Uyg.d.gizli) 0xFF0B0F16 else 0xC8080B12)), Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Yazi(durum, boy = 17.sp, renk = Color.White, kalin = FontWeight.SemiBold)
             Yazi(if (Uyg.d.gizli) "Birazdan döner" else "Bir şey yapman gerekmiyor", boy = 14.sp, renk = Color(0xFFD5DDE8))
@@ -171,7 +200,7 @@ fun Izle(ana: Ana?) = BoxWithConstraints(Modifier.fillMaxSize().background(Color
         if (!sende) IstekSeridi(Modifier.align(Alignment.BottomCenter).padding(16.dp))
         else {
             if (!klavye) Raf(k, Modifier.padding(end = kesik)) { ana?.yon(false) }
-            if (k.alt.isNotEmpty()) Serit(k, Modifier.align(Alignment.BottomStart).padding(bottom = if (klavye) ime else 0.dp, end = if (klavye) 0.dp else RAF + kesik), uzun = true)
+            if (k.alt.isNotEmpty()) Serit(k, Modifier.align(Alignment.BottomStart).padding(bottom = if (klavye) ime else 0.dp, start = solk, end = if (klavye) kesik else RAF + kesik), uzun = true)
         }
     } else if (yatay) {
         if (yk > -(ust + 110.dp)) Row(Modifier.align(Alignment.TopCenter).offset(y = yk).padding(top = 14.dp).hap().padding(start = 20.dp), Arrangement.spacedBy(22.dp), Alignment.CenterVertically) {
@@ -191,16 +220,26 @@ fun Izle(ana: Ana?) = BoxWithConstraints(Modifier.fillMaxSize().background(Color
             }
         }
     } else {
-        Row(Modifier.fillMaxWidth().offset(y = yk).padding(start = 16.dp, end = 16.dp, top = ust + 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        val yakin = @Composable { b: Dp -> Yuvarlak(if (g.buyut > 1f) "Görüntüyü sığdır" else "Görüntüyü büyüt", r.yumusak, b, { if (g.buyut > 1f) g.sifirla() else { g.yakinlas((peh / gh).coerceIn(2f, 3f)); imlecYeri(Uyg.imlec())?.let { g.izle(it.first, it.second) } } }) { Ikon(if (g.buyut > 1f) Simge.sigdir else Simge.buyut) } }
+        if (dolu) Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 12.dp, top = ust + 6.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            Row(Modifier.weight(1f), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(baglanti(r).first))
+                Yazi(Uyg.kime, Modifier.weight(1f, false), 16.sp, kalin = FontWeight.SemiBold, satir = 1)
+                val t = tutulanlar()
+                if (t.isNotEmpty()) Yazi("$t basılı", Modifier.clip(CircleShape).background(r.mavi).padding(horizontal = 10.dp, vertical = 3.dp), 13.sp, Color.White, FontWeight.SemiBold, satir = 1)
+            }
+            yakin(44.dp)
+            Dugme("Bitir", zemin = r.kirmizi, boy = 44.dp) { soru = true }
+        } else Row(Modifier.fillMaxWidth().offset(y = yk).padding(start = 16.dp, end = 16.dp, top = ust + 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             Harf(Uyg.kime.ifEmpty { "?" }, 40.dp)
             Column(Modifier.weight(1f)) { Yazi(Uyg.kime, boy = 17.sp, kalin = FontWeight.SemiBold, satir = 1); if (kontrol && Uyg.d.asama != "kopuk") Yazi(kontrolDurumu(), boy = 13.sp, renk = if (sende) r.iyi else r.soluk, satir = 1) else Baglanti(r.soluk) }
-            if (sende) Yuvarlak(if (g.buyut > 1f) "Görüntüyü sığdır" else "Görüntüyü büyüt", r.yumusak, 46.dp, { if (g.buyut > 1f) g.sifirla() else { g.yakinlas(2f); imlecYeri(Uyg.imlec())?.let { g.izle(it.first, it.second) } } }) { Ikon(if (g.buyut > 1f) Simge.sigdir else Simge.buyut) }
+            if (sende) yakin(46.dp)
             Dugme("Bitir", zemin = r.kirmizi, boy = 46.dp) { if (kontrol) soru = true else Uyg.bitir() }
         }
-        if (kontrol) Column(Modifier.fillMaxSize().padding(top = ust + BAS + gh)) {
+        if (kontrol) Column(Modifier.fillMaxSize().padding(top = ust + bas + peh)) {
             if (sende) KontrolAlti(k, g)
             else Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 24.dp, vertical = 28.dp), Arrangement.spacedBy(14.dp)) { Istek() }
-        } else if (ak < boy) Column(Modifier.fillMaxSize().offset(y = ak).padding(top = ust + BAS + gh).imePadding().navigationBarsPadding().padding(16.dp), Arrangement.spacedBy(12.dp)) {
+        } else if (ak < boy) Column(Modifier.fillMaxSize().offset(y = ak).padding(top = ust + BAS + peh).imePadding().navigationBarsPadding().padding(16.dp), Arrangement.spacedBy(12.dp)) {
             Sohbet(Modifier.weight(1f))
             Kart(kose = 28.dp, ic = PaddingValues(horizontal = 6.dp, vertical = 10.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -220,6 +259,8 @@ fun Izle(ana: Ana?) = BoxWithConstraints(Modifier.fillMaxSize().background(Color
 
 /** Dikeyde ust satirin boyu. */
 private val BAS = 66.dp
+/** Hareketleri anlatan yazinin sigdigi en az yer. */
+private val ANLAT = 120.dp
 /** Klavyenin ustundeki tus seridinin boyu. */
 private val SERIT = 56.dp
 
@@ -229,16 +270,20 @@ private fun imlecYeri(k: Long) = if (k < 0) null else (k shr 16) / 65535f to (k 
 @Composable
 private fun Modifier.hap() = clip(CircleShape).background(Koyu.kart).border(1.dp, Koyu.cizgi, CircleShape).padding(6.dp)
 
-@Composable
-private fun Baglanti(renk: Color) {
-    val r = LocalRenk.current
+/** Baglantinin hali: noktanin rengi ve yazisi. */
+private fun baglanti(r: Renk): Pair<Color, String> {
     val o = Uyg.olcum
-    val (n, s) = when {
+    return when {
         Uyg.d.asama == "kopuk" -> r.uyari to "Bağlantı koptu"
         !o.dogrudan -> r.uyari to "Yavaş yol"
         Uyg.d.oda && Uyg.d.kalanDk > 0 -> r.iyi to "Oda, ${Uyg.d.kalanDk} dk kaldı"
         else -> r.iyi to "Bağlantı iyi"
     }
+}
+
+@Composable
+private fun Baglanti(renk: Color) {
+    val (n, s) = baglanti(LocalRenk.current)
     Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) { Box(Modifier.size(8.dp).clip(CircleShape).background(n)); Yazi(s, boy = 13.sp, renk = renk, satir = 1) }
 }
 
@@ -353,15 +398,15 @@ private fun Yuzey(boyut: (Int, Int) -> Unit) = AndroidView(modifier = Modifier.f
 
 /** Karsinin imleci goruntuye gomulu gelmez, burada cizilir: ekran durgunken bile akici kayar. */
 @Composable
-private fun Imlec(m: Modifier, oynadi: (Float, Float) -> Unit) {
+private fun Imlec(m: Modifier, buyuk: Float, oynadi: (Float, Float) -> Unit) {
     var k by remember { mutableLongStateOf(-1) }
     val son by rememberUpdatedState(oynadi)
     LaunchedEffect(Unit) { while (true) withFrameNanos { val y = Uyg.imlec(); if (y != k) { k = y; imlecYeri(y)?.let { son(it.first, it.second) } } } }
     val p = remember { Path().apply { moveTo(0f, 0f); lineTo(0f, 17f); lineTo(4f, 13.2f); lineTo(6.6f, 19f); lineTo(9f, 18f); lineTo(6.4f, 12.3f); lineTo(12f, 12f); close() } }
     Canvas(m) {
         imlecYeri(k)?.let { translate(it.first * size.width, it.second * size.height) {
-            drawPath(p, Color.White)
-            drawPath(p, Color.Black, style = Stroke(1.2f))
+            // Parmakla kullanirken kucuk ekranda kolay gorulsun.
+            scale(buyuk, buyuk, Offset.Zero) { drawPath(p, Color.White); drawPath(p, Color.Black, style = Stroke(1.2f)) }
         } }
     }
 }

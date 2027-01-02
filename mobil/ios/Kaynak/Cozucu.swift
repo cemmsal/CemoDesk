@@ -159,6 +159,10 @@ final class GoruntuUI: UIView {
     private var baglanti: CADisplayLink?
     private var cozucu: Cozucu?
     var imlecVar = true
+    /// Parmakla kullanirken kucuk ekranda kolay gorulsun.
+    var imlecBoyu: CGFloat = 1 {
+        didSet { if imlecBoyu != oldValue { CATransaction.begin(); CATransaction.setDisableActions(true); imlec.setAffineTransform(CGAffineTransform(scaleX: imlecBoyu, y: imlecBoyu)); CATransaction.commit() } }
+    }
     /// Imlec yer degistirince, ekranin 0..1'i.
     var oynadi: (CGFloat, CGFloat) -> Void = { _, _ in }
     private var son: Int64 = -1
@@ -195,9 +199,10 @@ final class GoruntuUI: UIView {
 
 struct Goruntu: UIViewRepresentable {
     var imlec: Bool
+    var imlecBoyu: CGFloat = 1
     var oynadi: (CGFloat, CGFloat) -> Void
     var boyut: (CGSize) -> Void
     func makeUIView(context: Context) -> GoruntuUI { let v = GoruntuUI(); v.baslat(boyut); return v }
-    func updateUIView(_ v: GoruntuUI, context: Context) { v.imlecVar = imlec; v.oynadi = oynadi }
+    func updateUIView(_ v: GoruntuUI, context: Context) { v.imlecVar = imlec; v.imlecBoyu = imlecBoyu; v.oynadi = oynadi }
     static func dismantleUIView(_ v: GoruntuUI, coordinator: ()) { v.bitir() }
 }

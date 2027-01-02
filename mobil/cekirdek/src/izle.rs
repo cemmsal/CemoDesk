@@ -1,5 +1,5 @@
 //! Izleme oturumu. Arayuz bunu sorar: durum (JSON), siradaki kare, imlecin yeri. Hicbir sey arayuzu bekletmez.
-use crate::{code, el::{El, Is, Olay, UZUN_MS}, fast::{self, Hello, Line}, proto::*};
+use crate::{code, el::{El, Is, Olay}, fast::{self, Hello, Line}, proto::*};
 use anyhow::{Context, Result, anyhow, bail};
 use iroh::{Endpoint, EndpointId, SecretKey, endpoint::{Connection, ConnectionError}};
 use serde::Serialize;
@@ -202,7 +202,7 @@ impl Ic {
             Is::Git(x, y) => self.git(x, y),
             Is::Dugme(n, b) => self.dugme(n, b),
             Is::Teker(dx, dy) => self.girdi([ToHost::Wheel { dx, dy }]),
-            Is::Say(_) => {}
+            Is::Say(..) => {}
         }
     }
     /// Basili ne varsa biraktirir; yarim kalan hareket ve beklenen pano da unutulur.
@@ -463,10 +463,10 @@ impl Izleyici {
         }
         let (l, b) = e.olay(o);
         for i in l {
-            if let Is::Say(n) = i {
+            if let Is::Say(n, ms) = i {
                 let ic = self.ic.clone();
                 self.rt.spawn(async move {
-                    tokio::time::sleep(Duration::from_millis(UZUN_MS)).await;
+                    tokio::time::sleep(Duration::from_millis(ms)).await;
                     let mut e = kilit(&ic.el);
                     if let Some(l) = e.uzun(n).filter(|_| ic.izinli()) {
                         l.into_iter().for_each(|i| ic.uygula(i));
