@@ -130,9 +130,16 @@ final class Dokunus: XCTestCase {
         n.typeText(XCUIKeyboardKey.delete.rawValue + XCUIKeyboardKey.delete.rawValue)
         olsun("silince duzelmedi") { b.isEnabled }
         // Sifre kutusu hep aciktir ve bos birakilabilir.
-        let s = u.textFields["Şifre (isteğe bağlı)"]
+        let s = u.secureTextFields["Şifre (isteğe bağlı)"]
         gor(s)
         s.tap(); s.typeText("gizli1")
+        XCTAssertNotEqual(s.value as? String, "gizli1", "sifre acik gorunuyor")
+        bas("Şifreyi göster")
+        let a = u.textFields["Şifre (isteğe bağlı)"]
+        gor(a)
+        XCTAssertEqual(a.value as? String, "gizli1")
+        bas("Şifreyi gizle")
+        gor(s)
         XCTAssertTrue(b.isEnabled)
         b.tap()
         gor(yazi("Bağlantı yok"))

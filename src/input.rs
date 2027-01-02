@@ -38,7 +38,7 @@ fn emit(i: INPUT) -> bool {
     {
         let _ = i;
         INJECTED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        true
+        !tests::REFUSE.get()
     }
     #[cfg(not(test))]
     unsafe {
@@ -53,8 +53,8 @@ fn mouse(dx: i32, dy: i32, data: i32, flags: MOUSE_EVENT_FLAGS) -> INPUT {
     }
 }
 
-/// Birakma olayi gercekten yerine ulasti mi? Yonetici penceresi ondeyken Windows sessizce yutar.
-fn release(i: INPUT) -> bool {
+/// Olay gercekten yerine ulasti mi? Yonetici penceresi ondeyken Windows sessizce yutar.
+fn landed(i: INPUT) -> bool {
     emit(i) && (cfg!(test) || crate::sys::block_state() == 0)
 }
 
@@ -71,7 +71,7 @@ pub fn retry() -> bool {
     let mut q = STUCK.lock().unwrap_or_else(|e| e.into_inner());
     q.retain(|x| x.1.elapsed() < STUCK_FOR);
     if !q.is_empty() && crate::sys::block_state() == 0 {
-        q.retain(|x| !release(x.2));
+        q.retain(|x| !landed(x.2));
     }
     q.is_empty()
 }
@@ -79,11 +79,19 @@ pub fn retry() -> bool {
 /// false: Windows basmayi almadi, tus basili sayilmaz.
 fn send(id: Id, i: INPUT, down: bool) -> bool {
     let mut q = STUCK.lock().unwrap_or_else(|e| e.into_inner());
-    q.retain(|x| x.0 != id);
+    if down && q.iter().any(|x| x.0 == id) {
+        // Basma da yutulduysa tus hala eski basistan basilidir: bekleyen birakma unutulmaz.
+        let ok = landed(i);
+        if ok {
+            q.retain(|x| x.0 != id);
+        }
+        return ok;
+    }
     if down {
         return emit(i);
     }
-    if !release(i) {
+    q.retain(|x| x.0 != id);
+    if !landed(i) {
         q.push((id, Instant::now(), i));
     }
     true
@@ -161,18 +169,22 @@ impl Injector {
         }
     }
 
+    fn on(&self, id: Id) -> bool {
+        if id.0 { self.buttons.contains(&(id.1 as u8)) } else { self.keys.contains(&(id.1, id.2, id.3)) }
+    }
+
     /// Bu olay ne kadar bekletilmeli? Gercek klavye ve farede neredeyse hep sifirdir.
     pub fn early(&self, m: &ToHost) -> Duration {
         let Some((id, down)) = Self::id(m) else { return Duration::ZERO };
-        let on = if id.0 { self.buttons.contains(&(id.1 as u8)) } else { self.keys.contains(&(id.1, id.2, id.3)) };
         match self.edge.get(&id) {
-            Some(t) if on != down => (if down { GAP } else { HOLD }).saturating_sub(t.elapsed()),
+            Some(t) if self.on(id) != down => (if down { GAP } else { HOLD }).saturating_sub(t.elapsed()),
             _ => Duration::ZERO,
         }
     }
 
     pub fn apply(&mut self, m: &ToHost, mon: &Monitor) {
-        if let Some((id, _)) = Self::id(m) {
+        // Basili tusun yinelenmesi sayilmaz: uzun tutulan tus parmak kalkar kalkmaz birakilir.
+        if let Some((id, down)) = Self::id(m) && self.on(id) != down {
             if self.edge.len() >= 64 {
                 self.edge.retain(|_, t| t.elapsed() < HOLD);
             }
@@ -307,6 +319,30 @@ impl Drop for Injector {
 #[cfg(test)]
 mod tests {
     use super::*;
+    thread_local! {
+        /// Windows'un girdiyi almadigi an (yonetici penceresi onde).
+        pub static REFUSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// Yonetici penceresi ondeyken birakilan, sonra yeniden basilan tus unutulmaz: engel kalkinca birakilir.
+    #[test]
+    fn refused_press_keeps_the_waiting_release() {
+        let id = (false, 0, 0x4D, true);
+        let waits = || STUCK.lock().unwrap().iter().filter(|x| x.0 == id).count();
+        let mut j = Injector::default();
+        j.key(0x27, 0x4D, true, true);
+        REFUSE.set(true);
+        j.key(0x27, 0x4D, true, false);
+        assert_eq!(waits(), 1);
+        j.key(0x27, 0x4D, true, true);
+        assert!(waits() == 1 && !j.on(id));
+        REFUSE.set(false);
+        j.key(0x27, 0x4D, true, true);
+        assert!(waits() == 0 && j.on(id));
+        j.key(0x27, 0x4D, true, false);
+        assert!(waits() == 0 && !j.on(id));
+    }
+
     #[test]
     fn new_press_cancels_old_release() {
         let id = (false, 0, 0x1D, false);
@@ -352,6 +388,7 @@ mod tests {
             assert!(w > Duration::from_millis(25) && w <= HOLD, "{w:?}");
             assert!(j.early(&f(true)).is_zero(), "basili tutma tekrarlari beklemez");
             std::thread::sleep(HOLD);
+            j.apply(&f(true), &m); // yineleme birakmayi geciktirmez
             assert!(j.early(&f(false)).is_zero());
             j.apply(&f(false), &m);
             assert!(!j.early(&f(true)).is_zero() && j.early(&ToHost::MouseMove { x: 0, y: 0 }).is_zero());
@@ -366,16 +403,26 @@ mod tests {
         assert!(t == ["31:2+", "32:3+", "31:2-", "d:28+", "32:3-", "d:28-"] || t == ["\"12\\n\""], "{t:?}");
         assert!(matches!(&typed("€😀")[..], [ToHost::Text(t)] if t == "€😀"));
         assert!(matches!(&typed(&"1".repeat(TYPED + 1))[..], [ToHost::Text(_)]));
-        // Her tus bir kez basilir, bir kez birakilir; basiliyken yeniden basilmaz ve en cok iki harf ust uste biner.
-        for s in ["aab", "aAbB", "Ali 11!", "sElAm\n", "toplanti saat 15"] {
-            let (mut on, mut n) = (HashSet::new(), 0);
+        // Basilan tuslardan yazi aynen cikar. Her tus bir kez basilir, bir kez birakilir; en cok iki harf ust uste biner.
+        // (i harfinin tusu klavye duzenine gore degisir, o yuzden orneklerde yok.)
+        for s in ["aab", "aAbB", "AB", "a😀b", "Elma 11!", "sElAm\n", "toplantu saat 15"] {
+            let (mut on, mut back) = (HashSet::new(), String::new());
             for m in typed(s) {
-                let ToHost::Key { scan, down, .. } = m else { continue };
+                let (vk, scan, down) = match m { ToHost::Key { vk, scan, down, .. } => (vk, scan, down), ToHost::Text(t) => { assert!(on.is_empty(), "{s}"); back += &t; continue } _ => unreachable!() };
                 assert!(if down { on.insert(scan) } else { on.remove(&scan) }, "{s}: {scan}");
-                n += (down && scan != 0x2A) as usize;
+                if down && scan != 0x2A {
+                    let c = if vk == 0x0D { '\n' } else { vk as u8 as char };
+                    back.push(if on.contains(&0x2A) { c } else { c.to_ascii_lowercase() });
+                }
                 assert!(on.iter().filter(|x| **x != 0x2A).count() <= 2);
             }
-            assert!(on.is_empty() && n <= s.len(), "{s}");
+            assert!(on.is_empty() && back == s, "{s} -> {back}");
+        }
+        // Sira: sonraki harfe onceki kalkmadan basilir; ayni harf ve Shift degisimi onceki kalkinca.
+        let seq = |s: &str| typed(s).iter().map(|m| match m { ToHost::Key { vk, down, .. } => format!("{}{}", if *vk == 0x10 { '^' } else { *vk as u8 as char }, if *down { '+' } else { '-' }), ToHost::Text(t) => format!("\"{t}"), _ => unreachable!() }).collect::<Vec<_>>().join(" ");
+        for (s, want) in [("abc", "A+ B+ A- C+ B- C-"), ("aab", "A+ A- A+ B+ A- B-"), ("aA", "A+ A- ^+ A+ A- ^-"), ("AB", "^+ A+ B+ A- B- ^-")] {
+            let t = seq(s);
+            assert!(t == want || t == format!("\"{s}"), "{t}"); // Shift ya da CapsLock acikken oldugu gibi kalir
         }
         assert!(typed("").is_empty() || matches!(&typed("")[..], [ToHost::Text(_)]));
     }

@@ -270,6 +270,7 @@ private fun Numara() {
     val ctx = LocalContext.current
     var n by rememberSaveable { mutableStateOf("") }
     var sifre by remember { mutableStateOf("") }
+    var acik by remember { mutableStateOf(false) }
     var uyari by remember { mutableStateOf(false) }
     val koy = { s: String -> n = s.filter { it in '0'..'9' }.take(14); uyari = false }
     Baslik("Numarayla bağlan")
@@ -283,12 +284,15 @@ private fun Numara() {
         }
         if (n.length > 10) Yazi("Numara en fazla 10 hane olur.", Modifier.fillMaxWidth(), 14.sp, r.uyari, orta = true)
         if (uyari) Yazi("Kopyaladığın yazıda numara bulamadım.", Modifier.fillMaxWidth(), 14.sp, r.uyari, orta = true)
-        Alan(sifre, { sifre = it.take(64) }, "Şifre (isteğe bağlı)", Modifier.fillMaxWidth(), orta = true, tus = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
+        Box(contentAlignment = Alignment.CenterEnd) {
+            Alan(sifre, { sifre = it.take(64) }, "Şifre (isteğe bağlı)", Modifier.fillMaxWidth(), orta = true, tus = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false), gizli = !acik, kenar = 52.dp)
+            Yuvarlak(if (acik) "Şifreyi gizle" else "Şifreyi göster", Color.Transparent, 48.dp, { acik = !acik }) { Ikon(if (acik) Simge.gozKapali else Simge.goz, 20.dp, r.soluk) }
+        }
         Yazi("Arkadaşın şifre verdiyse yaz, onay beklemeden girersin.", Modifier.fillMaxWidth(), 13.sp, r.soluk, orta = true)
         Dugme("Bağlan", Modifier.fillMaxWidth(), acik = n.length in 9..10) { Uyg.izle(n, sifre.trim(), ""); n = ""; sifre = "" }
     }
     Kart(ic = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 6.dp)) {
-        Bilgi(Simge.kilit, "Karşı taraf onaylar", "Kabul edene kadar ekranı göremezsin.")
+        Bilgi(Simge.kilit, "Karşı taraf onaylar", "Şifre yazmadıysan, kabul edene kadar ekranı göremezsin.")
         Bilgi(Simge.grup, "Oda numarası da buraya", "Odada aynı ekranı birlikte izlersiniz.")
     }
 }

@@ -74,6 +74,15 @@ class EkranResmi : Taban() {
     @Test fun kaydir() = cek("3c-kaydir", l = cok.take(5), tema = 1) { c.onNodeWithContentDescription("Deniz ekranını izle").performTouchInput { down(center); moveBy(androidx.compose.ui.geometry.Offset(-120f, 0f)); moveBy(androidx.compose.ui.geometry.Offset(-200f, 0f)); up() } }
     @Test fun arama() { for (a in listOf("ISIL", "ışıl", " isil ")) org.junit.Assert.assertEquals(sade("Işıl"), sade(a)); org.junit.Assert.assertEquals("cagri", sade("ÇAĞRI")); org.junit.Assert.assertEquals("ibrahim", sade("İbrahim")) }
     @Test fun numara() = cek("4-numara", sekme = 1)
+    /** Sifre yazilirken noktadir, goze basinca gorunur. */
+    @Test fun sifre() = cek("4b-sifre", sekme = 1) {
+        val k = c.onNodeWithContentDescription("Şifre (isteğe bağlı)")
+        val yazan = { k.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text }
+        k.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetText) { it(androidx.compose.ui.text.AnnotatedString("gizli1")) }; ilerle()
+        org.junit.Assert.assertEquals("••••••", yazan())
+        bas("Şifreyi göster"); org.junit.Assert.assertEquals("gizli1", yazan())
+        bas("Şifreyi gizle"); org.junit.Assert.assertEquals("••••••", yazan())
+    }
     @Test fun ayar() = cek("5-ayar", sekme = 2)
     @Test fun ad() = cek("6-ad", takma = "")
     @Test fun onay() = cek("7-onay", Durum(1, 0, true, "onay"))
@@ -146,6 +155,9 @@ class KontrolResmi : Taban() {
         org.junit.Assert.assertEquals(listOf("19:267"), giden)
         c.onNodeWithContentDescription("Sağ ok").performTouchInput { up() }; ilerle()
         org.junit.Assert.assertEquals(listOf("19:267", "19:11"), giden)
+        // Ekran okuyucu parmak degil eylem yollar: bir kez basip birakir.
+        giden.clear(); c.onNodeWithContentDescription("Sağ ok").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        org.junit.Assert.assertEquals(listOf("${Cekirdek.TUS}:11"), giden)
     }
     @Test fun eylemler() { cek("27-eylemler", sende, kontrolde = true) { basYazi("Eylemler") }; basYazi("Görev Yöneticisi"); basYazi("Eylemler"); basYazi("Ekran klavyesi"); org.junit.Assert.assertEquals(listOf("16:1", "16:8"), giden) }
     @Test fun yapistir() {

@@ -188,11 +188,12 @@ impl Ic {
     }
     /// Basar ya da birakir. Donen: yeni basisin sirasi.
     fn bas(&self, b: Bas, down: bool) -> Option<u32> {
-        if !self.izinli() { return None }
         let m = match b { Bas::Dugme(button) => ToHost::Button { button, down }, Bas::Tus(n) => tus(n, down) };
         // Ctrl ile tiklama: dugmeden once basilir, birakinca birakilir. Otekilerin de tuttugu tusa dokunulmaz.
-        let t = kilit(&self.st).tutulan;
         let mut l = kilit(&self.basili);
+        // Kilit altinda bakilir: `birak` ile yarisan basis listede kalmaz.
+        if !self.izinli() { return None }
+        let t = kilit(&self.st).tutulan;
         let t = match (down, l.iter().position(|x| x.0 == b)) { (true, None) => t, (false, Some(i)) => l.swap_remove(i).1, _ => return None };
         let t2 = t & !l.iter().fold(0, |a, x| a | x.1);
         let ek = (0..3).filter(|i| t2 >> i & 1 == 1).map(|i| tus(i, down)).collect::<Vec<_>>();
@@ -228,8 +229,9 @@ impl Ic {
     /// Basili ne varsa biraktirir; yarim kalan hareket ve beklenen pano da unutulur.
     fn birak(&self) {
         let _ = kilit(&self.el).birak();
-        kilit(&self.basili).clear();
         *kilit(&self.pano) = (None, String::new());
+        let mut l = kilit(&self.basili);
+        l.clear();
         self.tutulan();
         self.yolla(ToHost::ReleaseAll);
     }
@@ -565,9 +567,11 @@ impl Izleyici {
         if let Some(l) = KISAYOL.get(n as usize) { self.birlikte(l) }
     }
     fn birlikte(&self, l: &[u8]) {
-        // Suruklerken basili tutulan Ctrl, Shift, Alt'a dokunulmaz: dugme kalkinca birakilacak.
-        let b = kilit(&self.ic.basili).iter().fold(0, |a, x| a | x.1);
-        let l: Vec<u8> = l.iter().copied().filter(|n| *n > 2 || b >> n & 1 == 0).collect();
+        // Suruklerken basili tutulan Ctrl, Shift, Alt'a ve parmagin tuttugu Win'e dokunulmaz: onlar birakilinca kalkacak.
+        let b = kilit(&self.ic.basili);
+        let m = b.iter().fold(0, |a, x| a | x.1);
+        let son = l.len().saturating_sub(1);
+        let l: Vec<u8> = l.iter().copied().enumerate().filter(|(i, n)| if *n < 3 { m >> n & 1 == 0 } else { *i == son || !b.iter().any(|x| x.0 == Bas::Tus(*n)) }).map(|x| x.1).collect();
         self.ic.girdi(l.iter().map(|n| tus(*n, true)).chain(l.iter().rev().map(|n| tus(*n, false))));
     }
     /// Klavyeden yazilan. Ctrl tutuluyorsa harf degil kisayoldur.
@@ -1106,7 +1110,24 @@ mod tests {
         i.tus_tut(9, false);
         i.tus_tut(9, false);
         assert_eq!(gidenler(&mut rx), ["25+", "25-"]);
-        // Ctrl ile uzun basis. Eski dokunusun yinelemesi karismaz.
+        // Ayni tusa yeniden basilinca ilk dokunusun yinelemesi karismaz.
+        let t0 = Instant::now();
+        i.tus_tut(9, true);
+        i.tus_tut(9, false);
+        std::thread::sleep(YINELE.0 / 2);
+        let t1 = Instant::now();
+        i.tus_tut(9, true);
+        std::thread::sleep((t0 + YINELE.0 + YINELE.1 * 2).saturating_duration_since(Instant::now()));
+        let l = gidenler(&mut rx);
+        assert!(t1.elapsed() >= YINELE.0 || l == ["25+", "25-", "25+"], "{l:?}");
+        i.tus_tut(9, false);
+        gidenler(&mut rx);
+        // Win tutulurken kisayol Win'i birakmaz; Win+Ctrl+O yine tamamdir.
+        i.tus_tut(3, true);
+        i.kisayol(8);
+        i.tus_tut(3, false);
+        assert_eq!(gidenler(&mut rx), ["5b+", "11+", "4f+", "4f-", "11-", "5b-"]);
+        // Ctrl ile uzun basis.
         i.tut(0);
         i.tus_tut(11, true);
         std::thread::sleep(YINELE.0 + YINELE.1 * 6);
@@ -1126,6 +1147,26 @@ mod tests {
         std::thread::sleep(YINELE.0 + YINELE.1 * 3);
         assert_eq!(gidenler(&mut rx).iter().filter(|x| *x != "?").collect::<Vec<_>>(), ["birak"]);
         assert!(kilit(&i.ic.basili).is_empty());
+    }
+
+    /// Basis, kontrolun kapanmasiyla ayni ana gelse de tus karsida ya da listede kalmaz.
+    #[test]
+    fn press_racing_with_the_end_leaves_nothing_held() {
+        let (ic, mut rx) = kontrollu();
+        let (ic, b) = (Arc::new(ic), Arc::new(std::sync::Barrier::new(2)));
+        const N: usize = 3000;
+        let t = { let (ic, b) = (ic.clone(), b.clone()); std::thread::spawn(move || for _ in 0..N { b.wait(); ic.bas(Bas::Tus(9), true); b.wait(); }) };
+        for _ in 0..N {
+            ic.kontrolde.store(true, SeqCst);
+            b.wait();
+            ic.kontrolde.store(false, SeqCst);
+            ic.birak();
+            b.wait();
+            assert!(kilit(&ic.basili).is_empty());
+            let l = gidenler(&mut rx);
+            assert!(l == ["birak"] || l == ["25+", "birak"], "{l:?}");
+        }
+        t.join().unwrap();
     }
 
     /// Birakinca beklenen pano da unutulur: sonraki baglantinin panosu telefona alinmaz.

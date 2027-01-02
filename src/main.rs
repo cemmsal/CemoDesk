@@ -672,15 +672,16 @@ impl Tab {
 enum Act { Go(usize), Shut(usize), Plus }
 
 /// Karsi bilgisayarda calisan kisayollar: (simge, ad, aciklama, tuslar). Tus: (sanal kod, tarama kodu, ek tus).
+/// Harflerin tarama kodu 0: F klavyede de ayni harfe basilsin.
 type Combo = (&'static str, &'static str, &'static str, &'static [(u16, u16, bool)]);
 const FAR: [Combo; 7] = [
     (ikon::SWAP_HORIZ, "Pencere değiştir", "Alt + Tab: son kullanılan iki pencere arasında geçer.", &[(0x12, 0x38, false), (0x09, 0x0F, false)]),
     (ikon::SELECT_WINDOW, "Açık pencereler", "Windows + Tab: hepsini gösterir, istediğine tıkla.", &[(0x5B, 0x5B, true), (0x09, 0x0F, false)]),
     (ikon::GRID_VIEW, "Başlat menüsü", "Windows tuşu", &[(0x5B, 0x5B, true)]),
-    (ikon::DESKTOP_WINDOWS, "Masaüstünü göster", "Windows + D", &[(0x5B, 0x5B, true), (0x44, 0x20, false)]),
-    (ikon::FOLDER_OPEN, "Dosya Gezgini", "Windows + E", &[(0x5B, 0x5B, true), (0x45, 0x12, false)]),
+    (ikon::DESKTOP_WINDOWS, "Masaüstünü göster", "Windows + D", &[(0x5B, 0x5B, true), (0x44, 0, false)]),
+    (ikon::FOLDER_OPEN, "Dosya Gezgini", "Windows + E", &[(0x5B, 0x5B, true), (0x45, 0, false)]),
     (ikon::MONITORING, "Görev Yöneticisi", "Ctrl + Alt + Del yerine bunu kullan: o tuşları Windows yalnızca kendi bilgisayarında çalıştırır.", &[(0x11, 0x1D, false), (0x10, 0x2A, false), (0x1B, 0x01, false)]),
-    (ikon::KEYBOARD, "Ekran klavyesi", "Windows + Ctrl + O: aynı düğme hem açar hem kapatır. Tuşlarına tıklamak için karşıdaki CemoDesk yönetici olarak açık olmalı.", &[(0x5B, 0x5B, true), (0x11, 0x1D, false), (0x4F, 0x18, false)]),
+    (ikon::KEYBOARD, "Ekran klavyesi", "Windows + Ctrl + O: aynı düğme hem açar hem kapatır. Tuşlarına tıklamak için karşıdaki CemoDesk yönetici olarak açık olmalı.", &[(0x5B, 0x5B, true), (0x11, 0x1D, false), (0x4F, 0, false)]),
 ];
 
 /// Once hepsi sirayla basilir, sonra tersten birakilir.
@@ -5317,6 +5318,10 @@ mod tests {
         d = "a".repeat(proto::MAX_CHAT);
         look::put_at_cursor(&ctx, id, &mut d, "✅");
         assert_eq!(d.chars().count(), proto::MAX_CHAT);
+        // Dolu mesajda secili yerin yerine girer.
+        at(0, 5);
+        look::put_at_cursor(&ctx, id, &mut d, "✅");
+        assert!(d.starts_with("✅a") && d.chars().count() == proto::MAX_CHAT - 4);
     }
 
     #[test]

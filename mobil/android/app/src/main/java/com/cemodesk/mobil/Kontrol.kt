@@ -193,8 +193,9 @@ private fun Modifier.basiliTus(ad: String, n: Int): Modifier {
             }
         } finally { if (indi) komut(Cekirdek.TUS_TUT, n) } // basiliyken panel kapanirsa tus karsida kalmasin
     }
-    return clickable(i, null) {}.background(if (basili) Color(0x22808080) else Color.Transparent)
-        .clearAndSetSemantics { contentDescription = ad; role = Role.Button; onClick { komut(Cekirdek.TUS, n); true } }
+    // Ekran okuyucunun eylemi once gelir: sonra gelseydi bos tiklama onu ezerdi.
+    return clearAndSetSemantics { contentDescription = ad; role = Role.Button; onClick { komut(Cekirdek.TUS, n); true } }
+        .clickable(i, null) {}.background(if (basili) Color(0x22808080) else Color.Transparent)
 }
 
 /** Basili tutunca yineler: kaydirma. */

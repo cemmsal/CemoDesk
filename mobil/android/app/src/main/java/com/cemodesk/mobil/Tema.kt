@@ -43,6 +43,8 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -69,6 +71,7 @@ object Simge {
     val numara = "M9,4L7.5,20M16.5,4L15,20M4.5,9h16M3.5,15h16"
     val ayar = "M4,7h9M17,7h3M4,17h3M11,17h9" + daire(15f, 7f, 2.2f) + daire(9f, 17f, 2.2f)
     val goz = "M2.5,12S6,5.5 12,5.5S21.5,12 21.5,12S18,18.5 12,18.5S2.5,12 2.5,12Z" + daire(12f, 12f, 3f)
+    val gozKapali = goz + "M4.5,4.5l15,15"
     val kalite = "M4,18V13M9.3,18V9.5M14.7,18V6.5M20,18V4"
     val mesaj = "M4,5.5h16v11H9.5L5.5,20v-3.5H4Z"
     val tam = "M4,9V4h5M20,9V4h-5M4,15v5h5M20,15v5h-5"
@@ -190,12 +193,12 @@ fun Harf(ad: String, boy: Dp) =
     }
 
 @Composable
-fun Alan(deger: String, yaz: (String) -> Unit, ornek: String, m: Modifier = Modifier, boy: TextUnit = 17.sp, yukseklik: Dp = 52.dp, orta: Boolean = false, tus: KeyboardOptions = KeyboardOptions.Default, islem: KeyboardActions = KeyboardActions.Default) {
+fun Alan(deger: String, yaz: (String) -> Unit, ornek: String, m: Modifier = Modifier, boy: TextUnit = 17.sp, yukseklik: Dp = 52.dp, orta: Boolean = false, tus: KeyboardOptions = KeyboardOptions.Default, islem: KeyboardActions = KeyboardActions.Default, gizli: Boolean = false, kenar: Dp = 18.dp) {
     val r = LocalRenk.current
     val s = RoundedCornerShape(if (orta) 18.dp else 26.dp)
     val st = TextStyle(color = r.yazi, fontSize = boy, fontWeight = if (boy > 20.sp) FontWeight.SemiBold else FontWeight.Normal, textAlign = if (orta) TextAlign.Center else TextAlign.Start)
-    BasicTextField(deger, yaz, m.semantics { contentDescription = ornek }, textStyle = st, singleLine = true, keyboardOptions = tus, keyboardActions = islem, cursorBrush = SolidColor(r.mavi)) { ic ->
-        Box(Modifier.heightIn(min = yukseklik).clip(s).background(r.alan).border(1.dp, r.cizgi, s).padding(horizontal = 18.dp, vertical = 10.dp), if (orta) Alignment.Center else Alignment.CenterStart) {
+    BasicTextField(deger, yaz, m.semantics { contentDescription = ornek }, textStyle = st, singleLine = true, keyboardOptions = tus, keyboardActions = islem, visualTransformation = if (gizli) PasswordVisualTransformation() else VisualTransformation.None, cursorBrush = SolidColor(r.mavi)) { ic ->
+        Box(Modifier.heightIn(min = yukseklik).clip(s).background(r.alan).border(1.dp, r.cizgi, s).padding(horizontal = kenar, vertical = 10.dp), if (orta) Alignment.Center else Alignment.CenterStart) {
             if (deger.isEmpty()) BasicText(ornek, Modifier.fillMaxWidth(), st.copy(color = r.soluk.copy(alpha = .75f)))
             ic()
         }

@@ -237,6 +237,28 @@ private struct Islem: ViewModifier {
     }
 }
 
+/// Yazilan nokta olarak gorunur; goze basinca acilir.
+private struct SifreKutusu: View {
+    @Binding var s: String
+    @State private var acik = false
+    @FocusState private var odak: Bool
+    @Environment(\.renk) private var r
+    var body: some View {
+        Group {
+            if acik { TextField("Şifre (isteğe bağlı)", text: $s) } else { SecureField("Şifre (isteğe bağlı)", text: $s) }
+        }
+        .focused($odak).textInputAutocapitalization(.never).autocorrectionDisabled().multilineTextAlignment(.center).frame(minHeight: 32).padding(.horizontal, 34).modifier(Alan(yuvarlak: false))
+        .overlay(alignment: .trailing) {
+            Button {
+                let yaziyor = odak
+                acik.toggle()
+                if yaziyor { DispatchQueue.main.async { odak = true } } // kutu degisti, klavye kapanmasin
+            } label: { Image(systemName: acik ? "eye.slash" : "eye").foregroundStyle(r.soluk).frame(width: 48, height: 48).contentShape(Rectangle()) }
+                .accessibilityLabel(acik ? "Şifreyi gizle" : "Şifreyi göster")
+        }
+    }
+}
+
 private struct Numara: View {
     @EnvironmentObject private var u: Uyg
     @Environment(\.renk) private var r
@@ -256,12 +278,12 @@ private struct Numara: View {
             }
             if n.count > 10 { Text("Numara en fazla 10 hane olur.").font(.subheadline).foregroundStyle(r.uyari) }
             if uyari { Text("Kopyaladığın yazıda numara bulamadım.").font(.subheadline).foregroundStyle(r.uyari) }
-            TextField("Şifre (isteğe bağlı)", text: $sifre).textInputAutocapitalization(.never).autocorrectionDisabled().multilineTextAlignment(.center).frame(minHeight: 32).modifier(Alan(yuvarlak: false))
+            SifreKutusu(s: $sifre)
             Text("Arkadaşın şifre verdiyse yaz, onay beklemeden girersin.").font(.footnote).foregroundStyle(r.soluk).multilineTextAlignment(.center)
             Dugme(ad: "Bağlan", acik: (9...10).contains(n.count)) { odak = false; u.izle(n, sifre.trimmingCharacters(in: .whitespaces), "") }
         }
         Kart(ic: .init(top: 6, leading: 16, bottom: 6, trailing: 16)) {
-            bilgi("lock", "Karşı taraf onaylar", "Kabul edene kadar ekranı göremezsin.")
+            bilgi("lock", "Karşı taraf onaylar", "Şifre yazmadıysan, kabul edene kadar ekranı göremezsin.")
             bilgi("person.2", "Oda numarası da buraya", "Odada aynı ekranı birlikte izlersiniz.")
         }
     }

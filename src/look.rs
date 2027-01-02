@@ -797,14 +797,14 @@ fn emojis(ui: &mut Ui, draft: &mut String, edit: Id) {
 pub(crate) fn put_at_cursor(ctx: &Context, edit: Id, draft: &mut String, e: &str) {
     use eframe::egui::text::{CCursor, CCursorRange};
     let n = draft.chars().count();
-    if n + e.chars().count() > crate::proto::MAX_CHAT {
-        return;
-    }
     let mut st = eframe::egui::text_edit::TextEditState::load(ctx, edit).unwrap_or_default();
     let (a, b) = st.cursor.char_range().map_or((n, n), |r| {
         let [a, b] = r.sorted_cursors();
         (a.index.0.min(n), b.index.0.min(n))
     });
+    if n - (b - a) + e.chars().count() > crate::proto::MAX_CHAT {
+        return;
+    }
     *draft = draft.chars().take(a).chain(e.chars()).chain(draft.chars().skip(b)).collect();
     st.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(a + e.chars().count()))));
     st.store(ctx, edit);

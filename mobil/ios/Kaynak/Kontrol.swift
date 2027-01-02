@@ -251,7 +251,7 @@ private struct Basili<I: View>: View {
     }
     var body: some View {
         // Kaydirilan alanda cok kisa dokunus basili gorunmeyebilir, VoiceOver da gostermez: ikisinde de tek basis gider.
-        Button { if !indi, Date().timeIntervalSince(son) > 0.3 { Cekirdek.hemen(.tus, n) } } label: { ic }
+        Button { if !indi, Date().timeIntervalSince(son) > 0.1 { Cekirdek.hemen(.tus, n) } } label: { ic }
             .buttonStyle(Stil { bas($0) })
             .accessibilityLabel(ad)
             // Basiliyken panel kapanirsa tus karsida kalmasin.
