@@ -1,6 +1,6 @@
 //! Kotlin'deki `Cekirdek` nesnesinin karsiligi.
 use crate::{izle::yeni_anahtar, kopru::{self, IZ}};
-use jni::{JNIEnv, objects::{JByteArray, JByteBuffer, JObject, JString}, sys::{jboolean, jbyteArray, jint, jlong, jstring}};
+use jni::{JNIEnv, objects::{JByteArray, JByteBuffer, JObject, JString}, sys::{jboolean, jbyteArray, jfloat, jint, jlong, jstring}};
 use std::{ffi::c_void, sync::Once, time::Duration};
 
 fn metin(env: &mut JNIEnv, s: &JString) -> String {
@@ -78,6 +78,29 @@ pub extern "system" fn Java_com_cemodesk_mobil_Cekirdek_olcum(env: JNIEnv, _o: J
 pub extern "system" fn Java_com_cemodesk_mobil_Cekirdek_yaz(mut env: JNIEnv, _o: JObject, s: JString) {
     let s = metin(&mut env, &s);
     if let Some(i) = IZ.get() { i.yaz(&s) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_cemodesk_mobil_Cekirdek_metin(mut env: JNIEnv, _o: JObject, s: JString) {
+    let s = metin(&mut env, &s);
+    if let Some(i) = IZ.get() { i.metin(&s) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_cemodesk_mobil_Cekirdek_yapistir(mut env: JNIEnv, _o: JObject, s: JString) {
+    let s = metin(&mut env, &s);
+    if let Some(i) = IZ.get() { i.yapistir(&s) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_cemodesk_mobil_Cekirdek_panoAl(env: JNIEnv, _o: JObject) -> jstring {
+    java(&env, &IZ.get().map(|i| i.pano_al()).unwrap_or_default())
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_com_cemodesk_mobil_Cekirdek_dokun(_e: JNIEnv, _o: JObject, yuzey: jboolean, tur: jint, no: jint, x: jfloat, y: jfloat, sx: jfloat, sy: jfloat, en: jfloat, boy: jfloat, yakin: jboolean, t: jlong) -> jlong {
+    kopru::dokun(yuzey != 0, tur, no, x, y, sx, sy, en, boy, yakin != 0, t)
 }
 
 #[unsafe(no_mangle)]

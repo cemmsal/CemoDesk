@@ -133,12 +133,15 @@ impl Member {
         self.queued.load(SeqCst) + self.seq.load(SeqCst).saturating_sub(self.flow.acked())
     }
     fn waits_key(&self) -> bool {
-        self.need.load(SeqCst) && self.out() < 3
+        self.need.load(SeqCst) && self.out() < 3 && !self.flow.away()
     }
     fn full(&self, fps: f32) -> bool {
-        self.out() >= in_flight(false, guard(&self.rate).base(), fps).min(10)
+        !self.flow.away() && self.out() >= in_flight(false, guard(&self.rate).base(), fps).min(10)
     }
     fn deliver(&self, data: &Arc<Vec<u8>>, key: bool, epoch: u32) {
+        if self.flow.away() {
+            return;
+        }
         if self.need.load(SeqCst) {
             if !key || self.out() >= 3 {
                 return;
@@ -1300,6 +1303,10 @@ async fn member(sh: &Arc<Shared>, room: &Arc<Room>, come: Come, slot: tokio::syn
     let status = async {
         let (mut cur, mut info, mut load, mut turn, mut rec, mut talk, mut kbps) = (None, None, Cost::default(), 0u32, false, vec![], (cam::BPS / 1000) as u16);
         loop {
+            if crate::net::overslept(&me.away) {
+                conn.close(0u8.into(), b"bitti");
+                return Ok(());
+            }
             // Gosteren baskasiysa kayit izni gecmez: o izin vermedi.
             let other = room.presenter().is_some();
             let now = caps & CAP_ASK != 0 && !other && !me.no_rec.load(SeqCst) && (me.rec.load(SeqCst) || room.rec_all.load(SeqCst));
@@ -1329,7 +1336,7 @@ async fn member(sh: &Arc<Shared>, room: &Arc<Room>, come: Come, slot: tokio::syn
                 Some(s) => s.3.filter(|_| s.0 != id && !s.2),
                 None => room.screen(&capture::monitors()).as_ref().and_then(capture::cursor_in).filter(|_| !room.dark()),
             };
-            if p != cur {
+            if p != cur && !me.flow.away() {
                 cur = p;
                 send(&mut tx, &ToViewer::Cursor(p)).await?;
             }
@@ -1447,7 +1454,10 @@ async fn member(sh: &Arc<Shared>, room: &Arc<Room>, come: Come, slot: tokio::syn
                     }
                     sh.repaint();
                 }
-                ToHost::Away(n) => *guard(&me.away) = crate::net::until(n),
+                ToHost::Away(n) => {
+                    crate::net::nap(&me.away, &me.flow, n);
+                    me.need.store(true, SeqCst); // arada kare kacirdi, tam kareden baslar
+                }
                 ToHost::Cam { .. } if caps & CAP_CAM == 0 => {}
                 ToHost::Cam { on, see, nth } => {
                     if me.sees.swap(see, SeqCst) != see {
@@ -1779,7 +1789,8 @@ fn stream(room: &Room) -> Result<()> {
     let (mut last_rate, mut last_key, mut last_lo, mut last_lo_key, mut waiting) = (Instant::now(), long_ago, long_ago, long_ago, None::<Instant>);
     while !room.stop.load(SeqCst) {
         let start = Instant::now();
-        let all = room.members();
+        // Uygulamasi arka planda olan telefona goruntu hazirlanmaz; donunce tam kareden baslar.
+        let all: Vec<_> = room.members().into_iter().filter(|m| !m.flow.away()).collect();
         if all.is_empty() {
             // Kimse yokken ekran yakalanmaz: acik unutulan oda PC'yi yormaz.
             (cap, hi, lo) = (None, None, None);
@@ -2823,6 +2834,17 @@ mod tests {
         let (m, t) = (room.members()[0].clone(), g.lock().view.as_ref().unwrap().tx.clone());
         t.send(ToHost::Away(u16::MAX)).unwrap();
         until("arka planda", 15, || guard(&m.away).is_some()).await;
+        // Bu sirada goruntu gitmez, takilmis da sayilmaz; one gelince hemen baslar.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let n = g.frames.load(SeqCst);
+        m.deliver(&Arc::new(vec![0; 9]), true, room.epoch.load(SeqCst));
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(g.frames.load(SeqCst) == n && m.flow.oldest().is_none() && !m.waits_key() && !m.full(60.0));
+        t.send(ToHost::Away(0)).unwrap();
+        until("one gelince goruntu", 5, || g.frames.load(SeqCst) > n).await;
+        assert!(m.flow.delay() < 1500, "uyku gecikme sayildi: {}", m.flow.delay());
+        t.send(ToHost::Away(u16::MAX)).unwrap();
+        until("yine arka planda", 5, || guard(&m.away).is_some()).await;
         assert!(room.gone(&m.conn, true));
         assert!(guard(&room.grace).get(&m.id).is_some_and(|t| (290..=300).contains(&(t.0 - Instant::now()).as_secs())));
         assert_eq!(room.away().iter().map(|a| a.1.clone()).collect::<Vec<_>>(), [m.name.clone()]);

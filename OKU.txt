@@ -57,6 +57,14 @@ ODA (arkadaş grubu)
 - Oda için herkeste 0.10 ya da yenisi olmalı. Sesli konuşma ve kayıt izni için 0.14, kamera için 0.15 gerekir.
 - Telefondan izleyen biri başka uygulamaya geçerse bağlantısı en fazla 5 dakika bekletilir. Bu sürede sana sorulmadan dönebilir. İstemezsen ana ekranda "Vazgeç"e bas.
 
+TELEFONDAN KONTROL (deneme)
+- Telefondaki CemoDesk 0.2.1 ile izlerken "Kontrol"e bas. Fare izni yoksa bilgisayarda sorulur, kabul edince başlar. Odada olmaz.
+- "Fare yüzeyi"nde parmağını gezdirirsin, dokununca tıklar. İki parmakla kaydırır, iki parmakla dokununca sağ tıklar.
+  "Dokun" seçiliyken görüntünün neresine dokunursan orası tıklanır, basılı tutunca sağ tıklar.
+- Klavyenin üstünde Ctrl, Shift, Alt, Win, Esc, Tab ve oklar var. Ctrl, Shift ve Alt bir sonraki tuşa kadar basılı kalır.
+- "Eylemler"de Görev Yöneticisi, masaüstü, pencere değiştirme, telefondan yapıştırma ve telefona kopyalama var.
+- Telefondan yazı yazmak için bilgisayarda 0.16.2 ya da yenisi olmalı. Ctrl + Alt + Del gönderilemez.
+
 SESLİ KONUŞMA (odada)
 - Mikrofonun her odada kapalı başlar, yalnızca sen açabilirsin. Mikrofon simgesine bas, konuş.
 - Simgenin yanındaki oktan hangi mikrofonun kullanılacağını seçersin. "Dene ve ayarla" ile önce kendin denersin.

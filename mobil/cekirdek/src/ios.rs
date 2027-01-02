@@ -71,6 +71,29 @@ pub unsafe extern "C" fn cemo_yaz(s: *const c_char) {
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn cemo_metin(s: *const c_char) {
+    let s = unsafe { metin(s) };
+    if let Some(i) = IZ.get() { i.metin(&s) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cemo_yapistir(s: *const c_char) {
+    let s = unsafe { metin(s) };
+    if let Some(i) = IZ.get() { i.yapistir(&s) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cemo_pano() -> *mut c_char {
+    ver(IZ.get().map(|i| i.pano_al()).unwrap_or_default().replace('\0', ""))
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn cemo_dokun(yuzey: bool, tur: i32, no: i32, x: f32, y: f32, sx: f32, sy: f32, en: f32, boy: f32, yakin: bool, t: i64) -> i64 {
+    kopru::dokun(yuzey, tur, no, x, y, sx, sy, en, boy, yakin, t)
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn cemo_emir(n: i32, deger: i32) {
     kopru::emir(n, deger);
 }

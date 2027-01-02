@@ -58,5 +58,6 @@ mod android;
 mod ios;
 #[cfg(any(target_os = "android", target_vendor = "apple", test))]
 mod kopru;
+pub mod el;
 pub mod izle;
 pub mod ses;

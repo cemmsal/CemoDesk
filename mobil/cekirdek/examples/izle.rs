@@ -1,5 +1,5 @@
 //! Cekirdegi telefonsuz dener: izle <numara ya da kimlik> <sifre> <saniye>
-use cemo_cekirdek::izle::*;
+use cemo_cekirdek::{el::{Olay, Tur}, izle::*};
 use std::time::{Duration, Instant};
 
 /// Alta atilip dondurulma: deneyen bizi askiya alir, uyandirinca bir satir yazar.
@@ -21,6 +21,48 @@ fn uyku(i: &Izleyici) {
     std::thread::sleep(Duration::from_millis(500));
 }
 
+/// Fare, tus ve yazi; her satirdan sonra deneyen PC'ye ulasan olaylari sayar.
+fn kontrol(i: &Izleyici) {
+    i.kontrolde(true);
+    let bekle = |s: &str| { println!("{s}"); std::io::stdin().read_line(&mut String::new()).unwrap(); };
+    let hepsi = || {
+        i.fare(32768, 32768);
+        i.dugme(0, true);
+        i.dugme(0, false);
+        i.teker(0, -120);
+        i.metin("Şğ1");
+        i.bas(4, 0);
+        i.kisayol(3);
+        i.tut(0);
+        i.metin("a");
+        i.metin("a");
+    };
+    hepsi(); // izin yok: hicbiri cikmamali
+    bekle("IZINSIZ");
+    i.kontrol_iste();
+    bekle("ISTENDI");
+    let d = i.durum(u64::MAX, Duration::ZERO);
+    assert!(d.contains("\"kontrol\":true") && d.contains("\"yazar\":true"), "{d}");
+    hepsi();
+    bekle("YOLLANDI");
+    // Parmakla: cift dokunup surukle. Sonra bilgisayardan kopyala, telefondan yapistir.
+    let el = |tur, x, t| { i.dokun(Olay { yuzey: true, tur, no: 1, x, y: 50.0, sx: 0.0, sy: 0.0, en: 400.0, boy: 200.0, yakin: false, t }); };
+    for (tur, x, t) in [(Tur::Indi, 50., 0), (Tur::Kalkti, 50., 50), (Tur::Indi, 50., 200), (Tur::Gezdi, 70., 220), (Tur::Gezdi, 90., 240), (Tur::Kalkti, 90., 260)] { el(tur, x, t) }
+    i.kopyala();
+    bekle("SURUKLENDI");
+    let t = Instant::now();
+    while !i.durum(u64::MAX, Duration::ZERO).contains("\"pano_no\":1") { assert!(t.elapsed() < Duration::from_secs(5), "pano gelmedi"); std::thread::sleep(Duration::from_millis(20)) }
+    assert_eq!((i.pano_al(), i.pano_al()), ("karşıdan".into(), String::new()));
+    i.yapistir("telefondan\nçok satır");
+    bekle("YAPISTI");
+    i.dugme(0, true);
+    i.duraklat(Some(300));
+    hepsi(); // alta atilinca da cikmaz
+    bekle("ALTTA");
+    i.bitir();
+    std::thread::sleep(Duration::from_millis(500));
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let i = Izleyici::new(yeni_anahtar(), "Deneme", "telefon").unwrap();
@@ -29,8 +71,12 @@ fn main() {
     let sure = Duration::from_secs(a[2].parse().unwrap());
     let mut durakladi = 0u64;
     let (mut ses, mut tampon) = (0, [0i16; 960]);
+    let (mut asama, mut kacan) = (String::new(), 0);
     while ilk.is_none_or(|i: Instant| i.elapsed() < sure) {
         ses += i.ses(&mut tampon) as u32;
+        let d = i.durum(u64::MAX, Duration::ZERO);
+        let yeni = d.split("\"asama\":\"").nth(1).and_then(|s| s.split('"').next()).unwrap_or_default();
+        if yeni != asama { println!("{:?} {yeni}", t.elapsed()); asama = yeni.into() }
         if i.durum(u64::MAX, Duration::ZERO).contains("\"soru\"") {
             println!("SORU {}", i.durum(u64::MAX, Duration::ZERO));
             i.cevapla(1, a.get(3).is_none_or(|c| c != "hayir"));
@@ -42,13 +88,17 @@ fn main() {
                 assert!(k, "ilk kare tam degil");
                 ilk = Some(Instant::now());
                 i.yaz("selam");
+                if std::env::var("CEMO_KONTROL").is_ok() {
+                    return kontrol(&i);
+                }
                 if std::env::var("CEMO_UYKU").is_ok() {
                     return uyku(&i);
                 }
             }
             n += 1;
             tam += k as u32;
-            assert!(i.cozuldu(seq));
+            // Kare elimizdeyken baglanti koparsa sonucu sayilmaz; bu ancak kopusta olabilir.
+            kacan += !i.cozuldu(seq) as u32;
         } else if i.durum(u64::MAX, Duration::ZERO).contains("\"bitti\"") { break }
     }
     let m = i.olcum();
@@ -68,7 +118,10 @@ fn main() {
     println!("{}", i.durum(u64::MAX, Duration::ZERO));
     i.bitir();
     std::thread::sleep(Duration::from_millis(500));
+    println!("sayilmayan kare {kacan}");
     assert!(n > 0, "goruntu gelmedi");
-    assert!(durakladi * 20 < m.bayt + 1, "arka planda internet harcandi");
+    assert!(kacan <= 1, "sayilmayan kare: {kacan}");
+    // Ekran hareketliyken de: 5 dakikada en cok 1-2 MB.
+    assert!(durakladi < 40_000, "arka planda internet harcandi: {durakladi}");
     println!("TAMAM");
 }

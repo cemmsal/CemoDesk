@@ -1,7 +1,7 @@
 import Foundation
 import Security
 
-enum Emir: Int32 { case bitir = 0, yeniCozucu, duraklat, surdur, ekran, kalite, agDegisti, ses, duzey, cevap }
+enum Emir: Int32 { case bitir = 0, yeniCozucu, duraklat, surdur, ekran, kalite, agDegisti, ses, duzey, cevap, kontrolIste, dugme = 12, teker, tus, tut, kisayol, kopyala, kontrolde }
 
 /// Rust cekirdegi (mobil/cekirdek). Bekletebilen cagrilar tek siradan gecer, arayuz durmaz.
 enum Cekirdek {
@@ -13,6 +13,8 @@ enum Cekirdek {
         return Data(bytes: p, count: strlen(p))
     }
 
+    /// Fare ve tuslar sira beklemez.
+    static func hemen(_ n: Emir, _ v: Int = 0) { cemo_emir(n.rawValue, Int32(clamping: v)) }
     static func emir(_ n: Emir, _ v: Int = 0) { sira.async { cemo_emir(n.rawValue, Int32(clamping: v)) } }
 }
 

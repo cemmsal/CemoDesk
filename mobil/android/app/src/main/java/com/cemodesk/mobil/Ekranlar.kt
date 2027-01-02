@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
@@ -135,6 +136,7 @@ private fun ColumnScope.Arkadaslar() {
     val hepsi = Uyg.arkadaslar
     var ara by rememberSaveable { mutableStateOf("") }
     var silinecek by remember { mutableStateOf<Arkadas?>(null) }
+    var secilen by remember { mutableStateOf<String?>(null) }
     Baslik("Kimi izleyelim?")
     if (!Uyg.d.hazir) Yazi("İnternete bağlanıyor...", boy = 14.sp, renk = r.soluk)
     if (hepsi.isEmpty()) {
@@ -152,30 +154,29 @@ private fun ColumnScope.Arkadaslar() {
         if (ara.isNotEmpty()) Dugme("Temizle", zemin = r.yumusak, renk = r.yazi, boy = 48.dp) { ara = "" }
     }
     val aranan = if (cok) sade(ara) else ""
-    val fav = aranan.isEmpty() && hepsi.size > 1 && Uyg.liste == 1
-    val l = if (aranan.isNotEmpty()) hepsi.filter { aranan in sade(it.ad) } else if (fav) hepsi.filter { it.favori } else hepsi.drop(1)
-    if (aranan.isEmpty() && hepsi.size > 1) Secim(listOf("Tümü" to 0, "Favoriler" to 1), Uyg.liste) { Uyg.ayarla("liste", it) }
-    if (aranan.isEmpty() && !fav) {
-        val ilk = hepsi[0]
-        key(ilk.id) {
-            Kayan(ilk, { silinecek = ilk }, 28.dp) {
-                Column(Modifier.fillMaxWidth().padding(20.dp), Arrangement.spacedBy(18.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Harf(ilk.ad, 64.dp)
-                        Column(Modifier.weight(1f)) {
-                            Yazi("Son izlediğin", boy = 13.sp, renk = r.soluk)
-                            Yazi(ilk.ad, boy = 22.sp, kalin = FontWeight.Bold, satir = 1)
-                            Yazi(izin(ilk), boy = 14.sp, renk = r.soluk)
-                        }
-                        Yildiz(ilk)
-                    }
-                    Dugme("Ekranını izle", Modifier.fillMaxWidth(), ikon = Simge.goz) { Uyg.izle(ilk.id, ilk.sifre, ilk.ad) }
+    val fav = aranan.isEmpty() && Uyg.liste == 1
+    val l = if (aranan.isNotEmpty()) hepsi.filter { aranan in sade(it.ad) } else if (fav) hepsi.filter { it.favori } else hepsi
+    if (aranan.isEmpty()) Secim(listOf("Tümü" to 0, "Favoriler" to 1), Uyg.liste, listOf(Simge.gecmis, Simge.yildiz)) { Uyg.ayarla("liste", it) }
+    if (l.isEmpty()) Yazi(if (fav) "Henüz favorin yok. Tümü'nde bir arkadaşının yıldızına dokun, burada görünsün." else "\"${ara.trim()}\" adında arkadaşın yok.", renk = r.soluk)
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        l.forEachIndexed { i, a -> key(a.id) { Kisi(a, i == 0 && !fav && aranan.isEmpty(), { silinecek = a }) { secilen = a.id } } }
+    }
+    // Ilk cekisten sonra bir daha cikmaz.
+    if (Uyg.ipucu && l.isNotEmpty()) Yazi("Kartı sağa çek: favori olur. Sola çek: listeden çıkar.", Modifier.fillMaxWidth(), 14.sp, r.soluk, orta = true)
+
+    hepsi.find { it.id == secilen }?.let { a ->
+        Dialog({ secilen = null }) {
+            Kart(kose = 28.dp, ara = 10.dp, ic = PaddingValues(20.dp)) {
+                Row(Modifier.padding(bottom = 6.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                    Harf(a.ad, 44.dp)
+                    Column { Yazi(a.ad, boy = 19.sp, kalin = FontWeight.Bold, satir = 1); Yazi(izin(a), boy = 14.sp, renk = r.soluk) }
                 }
+                Dugme("Ekranını izle", Modifier.fillMaxWidth(), ikon = Simge.goz, boy = 52.dp) { secilen = null; Uyg.izle(a.id, a.sifre, a.ad) }
+                Dugme(if (a.favori) "Favorilerden çıkar" else "Favorilere ekle", Modifier.fillMaxWidth(), r.yumusak, r.yazi, ikon = Simge.yildiz, boy = 50.dp) { secilen = null; Uyg.yildiz(a) }
+                Dugme("Listeden çıkar", Modifier.fillMaxWidth(), Color.Transparent, r.kotu, ikon = Simge.cop, boy = 50.dp) { secilen = null; silinecek = a }
             }
         }
-    } else if (l.isEmpty()) Yazi(if (fav) "Henüz favorin yok. Tümü'nde bir arkadaşının yıldızına dokun, burada görünsün." else "\"${ara.trim()}\" adında arkadaşın yok.", renk = r.soluk)
-    Bolum(if (fav || aranan.isNotEmpty()) "" else "Diğer arkadaşların", l) { silinecek = it }
-
+    }
     silinecek?.let { a ->
         Dialog({ silinecek = null }) {
             Kart(kose = 28.dp, ara = 14.dp, ic = PaddingValues(22.dp)) {
@@ -188,32 +189,35 @@ private fun ColumnScope.Arkadaslar() {
     }
 }
 
+/** Solda kisinin kapagi, yaninda adi. Kartin her yeri izlemeyi baslatir; yildiz ve uc nokta ayri. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun Bolum(baslik: String, l: List<Arkadas>, sil: (Arkadas) -> Unit) {
-    if (l.isEmpty()) return
+private fun Kisi(a: Arkadas, son: Boolean, sil: () -> Unit, menu: () -> Unit) {
     val r = LocalRenk.current
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (baslik.isNotEmpty()) Yazi(baslik, Modifier.semantics { heading() }, 17.sp, kalin = FontWeight.SemiBold)
-        l.forEach { a ->
-            key(a.id) {
-                Kayan(a, { sil(a) }) {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 70.dp).padding(start = 14.dp, end = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                        Harf(a.ad, 44.dp)
-                        Column(Modifier.weight(1f)) { Yazi(a.ad, kalin = FontWeight.SemiBold, satir = 1); Yazi(izin(a), boy = 13.sp, renk = r.soluk) }
-                        Yildiz(a)
-                        Dugme("İzle", Modifier.semantics { contentDescription = "${a.ad} ekranını izle" }, r.yumusak, r.yazi, boy = 48.dp) { Uyg.izle(a.id, a.sifre, a.ad) }
-                    }
-                }
+    Kayan(a, sil) {
+        Row(
+            Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min)
+                .combinedClickable(role = Role.Button, onLongClick = menu) { Uyg.izle(a.id, a.sifre, a.ad) }.semantics { contentDescription = "${a.ad} ekranını izle" },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.width(112.dp).heightIn(min = 108.dp).fillMaxHeight()) {
+                Kapak(a.ad, Modifier.matchParentSize())
+                Box(Modifier.align(Alignment.TopEnd)) { Yildiz(a) }
             }
+            Column(Modifier.weight(1f).padding(start = 14.dp, top = 12.dp, bottom = 12.dp), Arrangement.spacedBy(2.dp)) {
+                Yazi(a.ad, boy = 18.sp, kalin = FontWeight.Bold, satir = 1)
+                Yazi(if (son) "Son izlediğin" else izin(a), boy = 13.sp, renk = r.soluk, satir = 1)
+                Row(Modifier.padding(top = 5.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) { Ikon(Simge.goz, 18.dp, r.simge); Yazi("Ekranını izle", boy = 14.sp, renk = r.simge, kalin = FontWeight.SemiBold, satir = 1) }
+            }
+            Yuvarlak("${a.ad} için seçenekler", Color.Transparent, 48.dp, menu) { Ikon(Simge.nokta, renk = r.soluk, dolu = true) }
         }
     }
 }
 
 @Composable
 private fun Yildiz(a: Arkadas) {
-    val r = LocalRenk.current
     Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button) { Uyg.yildiz(a) }.semantics { contentDescription = if (a.favori) "${a.ad} favorilerden çıkar" else "${a.ad} favorilere ekle" }, Alignment.Center) {
-        Ikon(Simge.yildiz, renk = if (a.favori) r.uyari else r.soluk, dolu = a.favori)
+        Ikon(Simge.yildiz, renk = if (a.favori) Color(0xFFFFD166) else Color.White, dolu = a.favori)
     }
 }
 
@@ -238,11 +242,12 @@ private fun Kayan(a: Arkadas, sil: () -> Unit, kose: Dp = 22.dp, icerik: @Compos
     Box(Modifier.fillMaxWidth().clip(s)) {
         if (x.value < 0) Box(Modifier.matchParentSize().background(r.kirmizi), Alignment.CenterEnd) {
             Box(Modifier.width(96.dp).fillMaxHeight().clickable(role = Role.Button) { kapsam.launch { x.animateTo(0f) }; sil() }, Alignment.Center) { Yazi("Çıkar", renk = Color.White, kalin = FontWeight.SemiBold) }
-        } else if (x.value > 0) Box(Modifier.matchParentSize().background(r.yumusak).padding(start = 36.dp), Alignment.CenterStart) { Ikon(Simge.yildiz, renk = r.uyari, dolu = !a.favori) }
+        } else if (x.value > 0) Box(Modifier.matchParentSize().background(r.yumusak).padding(start = 22.dp), Alignment.CenterStart) { Column(horizontalAlignment = Alignment.CenterHorizontally) { Ikon(Simge.yildiz, renk = r.uyari, dolu = !a.favori); Yazi(if (a.favori) "Çıkar" else "Favori", boy = 13.sp, kalin = FontWeight.SemiBold) } }
         Box(
             Modifier.offset { IntOffset(x.value.roundToInt(), 0) }.clip(s).background(r.kart).border(1.dp, r.cizgi, s)
                 .draggable(rememberDraggableState { d -> kapsam.launch { x.snapTo((x.value + d).coerceIn(-en, en)) } }, Orientation.Horizontal, onDragStopped = {
                     if (x.value > en * .7f) Uyg.yildiz(a)
+                    if (Uyg.ipucu && kotlin.math.abs(x.value) > en / 2) Uyg.ayarla("ipucu", 0)
                     x.animateTo(if (x.value < -en / 2) -en else 0f)
                 })
                 .then(islem(a, sil)),
@@ -299,12 +304,13 @@ private fun Bilgi(s: String, a: String, b: String) {
 }
 
 @Composable
-fun Secim(l: List<Pair<String, Int>>, deger: Int, sec: (Int) -> Unit) {
+fun Secim(l: List<Pair<String, Int>>, deger: Int, ikon: List<String> = emptyList(), sec: (Int) -> Unit) {
     val r = LocalRenk.current
     Row(Modifier.fillMaxWidth().clip(CircleShape).background(r.alan).padding(4.dp), Arrangement.spacedBy(4.dp)) {
-        l.forEach { (ad, v) ->
+        l.forEachIndexed { i, (ad, v) ->
             val on = v == deger
-            Box(Modifier.weight(1f).heightIn(min = 44.dp).clip(CircleShape).background(if (on) r.mavi else Color.Transparent).clickable(role = Role.RadioButton) { sec(v) }, Alignment.Center) {
+            Row(Modifier.weight(1f).heightIn(min = 44.dp).clip(CircleShape).background(if (on) r.mavi else Color.Transparent).clickable(role = Role.RadioButton) { sec(v) }, Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
+                ikon.getOrNull(i)?.let { Ikon(it, 18.dp, if (on) Color.White else r.soluk) }
                 Yazi(ad, boy = 14.sp, renk = if (on) Color.White else r.soluk, kalin = FontWeight.SemiBold, satir = 1)
             }
         }

@@ -17,6 +17,14 @@ object Cekirdek {
     const val SES = 7
     const val DUZEY = 8
     const val CEVAP = 9
+    const val KONTROL_ISTE = 10
+    const val DUGME = 12
+    const val TEKER = 13
+    const val TUS = 14
+    const val TUT = 15
+    const val KISAYOL = 16
+    const val KOPYALA = 17
+    const val KONTROLDE = 18
 
     external fun hazirla(ctx: Context)
     external fun yeniAnahtar(): ByteArray?
@@ -29,5 +37,9 @@ object Cekirdek {
     external fun imlec(): Long
     external fun olcum(): String
     external fun yaz(s: String)
+    external fun metin(s: String)
+    external fun yapistir(s: String)
+    external fun panoAl(): String
+    external fun dokun(yuzey: Boolean, tur: Int, no: Int, x: Float, y: Float, sx: Float, sy: Float, en: Float, boy: Float, yakin: Boolean, t: Long): Long
     external fun emir(n: Int, deger: Int)
 }

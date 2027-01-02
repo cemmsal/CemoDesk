@@ -82,6 +82,18 @@ pub fn until(secs: u16) -> Option<Instant> {
     (secs > 0).then(|| Instant::now() + Duration::from_secs(secs.min(MAX_AWAY).into()))
 }
 
+/// Telefon arka plana gecti ya da dondu. Zaten arka plandaysa sure uzamaz.
+pub fn nap(a: &Mutex<Option<Instant>>, flow: &Flow, secs: u16) {
+    let mut a = a.lock().unwrap_or_else(|e| e.into_inner());
+    if secs == 0 || a.is_none() { *a = until(secs) }
+    flow.set_away(secs > 0);
+}
+
+/// Sure doldu ama telefon ne dondu ne ayrildi. Kendisi 5 sn'de bir baktigi icin biraz pay birakilir.
+pub fn overslept(a: &Mutex<Option<Instant>>) -> bool {
+    a.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t + Duration::from_secs(10) < Instant::now())
+}
+
 /// Baglanti bilerek mi kesildi, yoksa ag yuzunden mi koptu?
 pub fn lost(why: Option<&ConnectionError>) -> bool {
     match why {
@@ -836,6 +848,11 @@ async fn host(sh: &Arc<Shared>, door: &Connection, seat: crate::safe::Seat) -> R
             if let Some((direct, _)) = link_info(conn) {
                 flow.relay.store(!direct, SeqCst);
             }
+            if overslept(&away) {
+                ended.store(true, SeqCst); // geri donusu beklenmez
+                conn.close(0u8.into(), b"bitti");
+                return Ok(());
+            }
             let now = control.load(SeqCst);
             if now != c {
                 c = now;
@@ -853,7 +870,7 @@ async fn host(sh: &Arc<Shared>, door: &Connection, seat: crate::safe::Seat) -> R
                 _ => {}
             }
             let p = capture::monitors().get(flow.monitor.load(SeqCst) as usize).and_then(capture::cursor_in);
-            if p != cur {
+            if p != cur && !flow.away() {
                 cur = p;
                 send(&mut tx, &ToViewer::Cursor(p)).await?;
             }
@@ -961,7 +978,7 @@ async fn host(sh: &Arc<Shared>, door: &Connection, seat: crate::safe::Seat) -> R
                 ToHost::ReleaseAll => inj.release_all(), // ekran ve izin durumuna bakilmaz
                 ToHost::Refresh => flow.refresh.store(true, SeqCst),
                 ToHost::Sound(b) => want_sound.store(b, SeqCst),
-                ToHost::Away(n) => *away.lock().unwrap_or_else(|e| e.into_inner()) = until(n),
+                ToHost::Away(n) => nap(&away, &flow, n),
                 ToHost::Quality(q) => flow.quality.store(q.min(WATCH), SeqCst),
                 ToHost::Monitor(i) if (i as usize) < capture::monitors().len() => flow.monitor.store(i, SeqCst),
                 ToHost::AskRecord => {
@@ -1012,7 +1029,7 @@ async fn host(sh: &Arc<Shared>, door: &Connection, seat: crate::safe::Seat) -> R
                     let _ = tokio::task::spawn_blocking(move || c.receive(t, ok)).await?;
                 }
                 m if control.load(SeqCst) => {
-                    if matches!(m, ToHost::Button { .. } | ToHost::Key { .. } | ToHost::Wheel { .. }) {
+                    if matches!(m, ToHost::Button { .. } | ToHost::Key { .. } | ToHost::Wheel { .. } | ToHost::Text(_)) {
                         used.store(true, SeqCst);
                     }
                     // Kopyalama olabilecek islemler: tiklama, PrintScreen ya da Ctrl+C / Ctrl+X / Ctrl+Insert.
@@ -1138,6 +1155,8 @@ pub struct Flow {
     cap_ms: AtomicU32,
     enc_ms: AtomicU32,
     hw: AtomicBool,
+    /// Izleyen telefon arka planda: donene kadar goruntu hazirlanmaz ve gonderilmez.
+    away: AtomicBool,
 }
 
 /// Ani sicramalari yumusatir.
@@ -1159,9 +1178,21 @@ impl Flow {
     pub fn sending(&self, seq: u32) {
         self.sent.lock().unwrap().push_back((seq, Instant::now()));
     }
-    /// Onay bekleyen en eski karenin yasi.
+    /// Onay bekleyen en eski karenin yasi. Arka plandaki telefon onay vermez, takilmis sayilmaz.
     pub fn oldest(&self) -> Option<Duration> {
-        self.sent.lock().unwrap().front().map(|x| x.1.elapsed())
+        let q = self.sent.lock().unwrap();
+        if self.away() { None } else { q.front().map(|x| x.1.elapsed()) }
+    }
+    pub fn away(&self) -> bool {
+        self.away.load(SeqCst)
+    }
+    pub fn set_away(&self, on: bool) {
+        let mut q = self.sent.lock().unwrap();
+        if self.away.swap(on, SeqCst) && !on {
+            // Uykuda gecen sure ag gecikmesi degildir.
+            let now = Instant::now();
+            q.iter_mut().for_each(|x| x.1 = now);
+        }
     }
     pub fn ack(&self, n: u32) {
         let mut q = self.sent.lock().unwrap();
@@ -1173,7 +1204,7 @@ impl Flow {
                 break;
             }
             if s == n {
-                self.delay_ms.store(t.elapsed().as_millis() as u32, SeqCst);
+                if !self.away() { self.delay_ms.store(t.elapsed().as_millis() as u32, SeqCst) }
                 self.acked.fetch_max(n, SeqCst);
             }
             q.pop_front();
@@ -1251,6 +1282,11 @@ fn capture_loop(flow: &Flow, tx: mpsc::Sender<Video>) -> Result<()> {
     let (mut lean, mut lean_at, mut hold, mut boost) = (false, Instant::now(), 12, false);
     let (mut last_ok, mut waiting) = (Instant::now(), None::<Instant>);
     while !flow.stop.load(SeqCst) {
+        if flow.away() {
+            (waiting, last_ok) = (None, Instant::now());
+            std::thread::sleep(Duration::from_millis(20));
+            continue;
+        }
         let start = Instant::now();
         let calm = switched.is_some_and(|t| start.duration_since(t) < Duration::from_millis(400));
         let want = if calm { cur } else { flow.monitor.load(SeqCst) };
@@ -1345,6 +1381,9 @@ fn capture_loop(flow: &Flow, tx: mpsc::Sender<Video>) -> Result<()> {
                 std::thread::sleep(Duration::from_millis(100));
                 continue;
             }
+        }
+        if flow.away() {
+            continue; // yakalarken arka plana gecti; donunce tam kare istenir
         }
         if flow.refresh.swap(false, SeqCst) {
             enc.keyframe();
@@ -1996,7 +2035,9 @@ pub(crate) mod tests {
     pub(crate) async fn until(what: &str, f: impl Fn() -> bool) {
         let t = Instant::now();
         while !f() {
-            assert!(t.elapsed().as_secs() < 10, "{what}: 10 sn icinde olmadi");
+            // Numara ortak sunucudan alinir, bos gunde de 6-8 sn surer.
+            let most = if what == "numara hazir" { 25 } else { 10 };
+            assert!(t.elapsed().as_secs() < most, "{what}: {most} sn icinde olmadi");
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         println!("{what}: {:?}", t.elapsed());
@@ -2348,6 +2389,26 @@ pub(crate) mod tests {
         t.abort();
     }
 
+    /// Arka plandaki telefon: ust uste bildirmek sureyi uzatmaz, suresi dolan bekletilmez, donunce uyku gecikme sayilmaz.
+    #[test]
+    fn away_phone_cannot_stay_forever() {
+        let (a, f) = (Mutex::new(None), Flow::default());
+        nap(&a, &f, 60);
+        let first = *a.lock().unwrap();
+        nap(&a, &f, u16::MAX);
+        assert!(*a.lock().unwrap() == first && f.away() && !overslept(&a));
+        *a.lock().unwrap() = Some(Instant::now() - Duration::from_secs(5));
+        assert!(!overslept(&a));
+        *a.lock().unwrap() = Some(Instant::now() - Duration::from_secs(11));
+        assert!(overslept(&a));
+        f.sent.lock().unwrap().push_back((1, Instant::now() - Duration::from_secs(60)));
+        assert!(f.oldest().is_none());
+        nap(&a, &f, 0);
+        assert!(!overslept(&a) && !f.away() && f.oldest().unwrap() < Duration::from_secs(1));
+        f.ack(1);
+        assert!(f.acked() == 1 && f.delay() < 1000);
+    }
+
     #[test]
     fn ticket_follows_permission_changes() {
         let sh = Shared::default();
@@ -2621,7 +2682,14 @@ pub(crate) mod tests {
         // PC yanit alamayinca "koptu" diye kapatir: telefon bitti sanmaz, sormadan doner.
         let old = h.lock().host.as_ref().unwrap().conn.clone();
         old.close(LOST.into(), b"deneme");
-        until("telefon geri dondu", || h.lock().host.as_ref().is_some_and(|x| x.conn.stable_id() != old.stable_id())).await;
+        let (t, back) = (Instant::now(), || h.lock().host.as_ref().is_some_and(|x| x.conn.stable_id() != old.stable_id()));
+        while !back() && t.elapsed().as_secs() < 10 { tokio::time::sleep(Duration::from_millis(5)).await }
+        if !back() {
+            // Telefonun o sirada ne yaptigi gorunsun.
+            let o = run.await.unwrap();
+            panic!("telefon 10 sn icinde geri donmedi\n{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        }
+        println!("telefon geri dondu: {:?}", t.elapsed());
         assert!(h.lock().pending.is_none());
         h.lock().host.as_ref().unwrap().sound.store(true, SeqCst);
         let o = run.await.unwrap();
@@ -2631,6 +2699,55 @@ pub(crate) mod tests {
         println!("en uzun sessizlik {} ms", SILENCE.load(SeqCst));
         assert!(SILENCE.load(SeqCst) > 8000, "arka planda ses gonderildi");
         until("ayrildi", || h.lock().host.is_none()).await;
+    }
+
+    /// Telefondan kontrol: izin yokken hicbir girdi uygulanmaz, istenir, verilince hepsi sayisi sayisina gelir.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn phone_controls() {
+        use std::{io::{BufRead, Write}, process::{Command, Stdio}};
+        use crate::input::INJECTED;
+        crate::dpi_aware();
+        let (h, _he) = peer("Ev", false).await;
+        *h.auto.lock().unwrap() = Some(Decision::ViewOnly);
+        until("numara hazir", || h.lock().code_ready).await;
+        let num = h.lock().code.clone();
+        let mut c = Command::new(std::env::var("CEMO_IZLE").unwrap()).args([&num, "", "1"]).env("CEMO_KONTROL", "1").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let (mut to, out) = (c.stdin.take().unwrap(), c.stdout.take().unwrap());
+        let said = Arc::new(Mutex::new(String::new()));
+        let s2 = said.clone();
+        std::thread::spawn(move || for l in std::io::BufReader::new(out).lines().map_while(|l| l.ok()) { println!("  telefon: {l}"); *s2.lock().unwrap() += &l; });
+        let has = |w: &str| said.lock().unwrap().contains(w);
+        until("izinsiz denedi", || has("IZINSIZ")).await;
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        assert_eq!(INJECTED.load(SeqCst), 0, "izinsiz girdi uygulandi");
+        to.write_all(b"\n").unwrap();
+        until("istek geldi", || h.lock().host.as_ref().is_some_and(|x| x.ask_control.pending().is_some())).await;
+        h.lock().host.as_ref().unwrap().answer_control(true);
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        to.write_all(b"\n").unwrap();
+        until("yolladi", || has("YOLLANDI")).await;
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        // konum 1, tiklama 2, teker 1, uc harf 6, Esc 2, Ctrl+C 4, Ctrl+A 4, tek "a" 2
+        assert_eq!(INJECTED.load(SeqCst), 22);
+        to.write_all(b"\n").unwrap();
+        until("surukledi", || has("SURUKLENDI")).await;
+        // tik 2, bas 1, oynat 1, birak 1, Ctrl+C 4
+        until("surukleme geldi", || INJECTED.load(SeqCst) == 31).await;
+        let clip = h.lock().host.as_ref().unwrap().clip.clone();
+        *clip.fake.lock().unwrap() = (1, "karşıdan".into());
+        to.write_all(b"\n").unwrap();
+        until("pano gitti geldi", || has("YAPISTI")).await;
+        until("yapistirdi", || INJECTED.load(SeqCst) == 35).await;
+        assert_eq!(clip.fake.lock().unwrap().1, "telefondan\nçok satır");
+        // Istemeden kopyalanan telefona alinmaz; bunu telefon tarafi denetler.
+        to.write_all(b"\n").unwrap();
+        until("alta atildi", || has("ALTTA")).await;
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        assert_eq!(INJECTED.load(SeqCst), 37, "basili dugme birakilmadi ya da arka plandan girdi geldi");
+        to.write_all(b"\n").unwrap();
+        until("ayrildi", || h.lock().host.is_none()).await;
+        assert!(c.wait().unwrap().success());
     }
 
     /// Telefon uygulamayi dondurur, baglanti kopar: PC bekler ve sormadan geri alir. Bekleme birakilirsa almaz.

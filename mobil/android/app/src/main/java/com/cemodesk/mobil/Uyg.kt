@@ -21,6 +21,7 @@ data class Durum(
     val surum: Long = -1, val nesil: Int = 0, val hazir: Boolean = false, val asama: String = "bos", val neden: String = "", val ad: String = "", val kimlik: String = "",
     val oda: Boolean = false, val ekranlar: Int = 1, val ekran: Int = 0, val gizli: Boolean = false, val ses: Boolean = false, val odadakiler: List<String> = emptyList(),
     val kalanDk: Int = 0, val sohbet: List<Satir> = emptyList(),
+    val kontrol: Boolean = false, val istenir: Boolean = false, val istek: String = "", val yazar: Boolean = false, val tutulan: Int = 0, val pano: Boolean = false, val panoNo: Int = 0, val titre: Int = 0, val engel: Int = 0,
 )
 
 data class Olcum(val kare: Int = 0, val ms: Int = 0, val mbit: Float = 0f, val toplamMb: Int = 0, val dogrudan: Boolean = true)
@@ -54,6 +55,26 @@ object Uyg {
     var sesAcik by mutableStateOf(true)
     var duzey by mutableIntStateOf(100)
 
+    /** Kontrol ekrani acik mi; ustte kisa sure gorunen bilgi. */
+    var kontrolde by mutableStateOf(false)
+        internal set
+    var bilgi by mutableStateOf("")
+        private set
+    /** Dikeyde ve yatayda en son secilen: 1 fare yuzeyi, 0 dokunulan yere tikla. */
+    var yuzeyDikey by mutableIntStateOf(1)
+    var yuzeyYatay by mutableIntStateOf(0)
+    /** Dokunma rehberi gorunsun mu. */
+    var rehber by mutableStateOf(true)
+    /** Arkadasi cekince ne olacagini anlatan satir; ilk cekisten sonra cikmaz. */
+    var ipucu by mutableStateOf(true)
+
+    /** Fare ve tuslar sira beklemez. Denemeler bunlari degistirip neyin gonderildigine bakar. */
+    internal var komut: (Int, Int) -> Unit = { n, v -> Cekirdek.emir(n, v) }
+    internal var metin: (String) -> Unit = { Cekirdek.metin(it) }
+    internal var yapistir: (String) -> Unit = { Cekirdek.yapistir(it) }
+    internal var dokun: (Boolean, Int, Int, Float, Float, Float, Float, Float, Float, Boolean, Long) -> Long = { f, tur, no, x, y, sx, sy, en, boy, yakin, t -> Cekirdek.dokun(f, tur, no, x, y, sx, sy, en, boy, yakin, t) }
+    internal var imlec: () -> Long = { Cekirdek.imlec() }
+
     private var hedef = ""
     private var sifre = ""
     private var alta = 0L
@@ -71,6 +92,7 @@ object Uyg {
         takma = kasa.takma
         tema = kasa.sayi("tema", 0); liste = kasa.sayi("liste", 0); sure = kasa.sayi("sure", 5); tasarruf = kasa.sayi("tasarruf", 1) == 1
         sesAcik = kasa.sayi("ses", 1) == 1; duzey = kasa.sayi("duzey", 100)
+        yuzeyDikey = kasa.sayi("yuzeyDikey", 1); yuzeyYatay = kasa.sayi("yuzeyYatay", 0); rehber = kasa.sayi("rehber", 1) == 1; ipucu = kasa.sayi("ipucu", 1) == 1
         ag = ctx.getSystemService(ConnectivityManager::class.java)
         oku()
         sira.execute { Cekirdek.hazirla(ctx.applicationContext); Cekirdek.kur(kasa.kimlik(), kasa.takma, cihaz) }
@@ -90,8 +112,8 @@ object Uyg {
     }
 
     fun ayarla(k: String, v: Int) {
-        when (k) { "tema" -> tema = v; "liste" -> liste = v; "sure" -> sure = v; "tasarruf" -> tasarruf = v == 1 }
-        kasa.sayiYaz(k, v)
+        when (k) { "tema" -> tema = v; "liste" -> liste = v; "sure" -> sure = v; "tasarruf" -> tasarruf = v == 1; "yuzeyDikey" -> yuzeyDikey = v; "yuzeyYatay" -> yuzeyYatay = v; "rehber" -> rehber = v == 1; "ipucu" -> ipucu = v == 1 }
+        if (::kasa.isInitialized) kasa.sayiYaz(k, v)
     }
 
     /** Yazilip henuz gonderilmemis mesaj: telefon cevrilince kaybolmasin. */
@@ -99,7 +121,7 @@ object Uyg {
 
     fun izle(h: String, s: String, ad: String) {
         if (h != hedef) taslak = ""
-        hedef = h; sifre = s; kime = ad; kapandi = false
+        hedef = h; sifre = s; kime = ad; kapandi = false; kontrolde = false; bilgi = ""
         d = Durum(surum = d.surum, hazir = d.hazir, asama = "ariyor")
         pahali = ag?.isActiveNetworkMetered == true
         kaliteElle = false
@@ -126,6 +148,30 @@ object Uyg {
 
     /** "Bu kisi mi?" sorusunun cevabi; sifre ancak "evet"ten sonra gider. */
     fun cevapla(evet: Boolean) { if (evet) { val n = d.nesil; d = d.copy(asama = "ariyor"); emir(Cekirdek.CEVAP, n) } else bitir() }
+
+    fun kontrolEt() {
+        kontrolde = true
+        komut(Cekirdek.KONTROLDE, 1)
+        if (!d.kontrol && d.istenir && d.istek != "bekliyor") { d = d.copy(istek = "bekliyor"); komut(Cekirdek.KONTROL_ISTE, 0) }
+    }
+    fun izlemeyeDon() { kontrolde = false; soyle(""); komut(Cekirdek.KONTROLDE, 0) }
+
+    private val sus = Runnable { bilgi = "" }
+    fun soyle(s: String, ms: Long = 2200) { bilgi = s; el.removeCallbacks(sus); if (s.isNotEmpty()) el.postDelayed(sus, ms) }
+
+    /** Bilgisayarda secili yaziyi bu telefonun panosuna getirir. */
+    fun telefonaKopyala() {
+        if (!d.pano) return soyle("Ortak pano kapalı. Bilgisayarda CemoDesk'ten açılabilir.", 4000)
+        val n = d.panoNo
+        komut(Cekirdek.KOPYALA, 0)
+        el.postDelayed({ if (d.panoNo == n && kontrolde) soyle("Bilgisayarda seçili yazı bulunamadı", 3000) }, 2500)
+    }
+    private fun panoGeldi() {
+        val s = Cekirdek.panoAl()
+        if (s.isEmpty() || !kontrolde) return
+        runCatching { ctx.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("CemoDesk", s)) }
+            .onSuccess { soyle("Seçili yazı telefonuna kopyalandı") }.onFailure { soyle("Yazı telefona sığmadı") }
+    }
 
     fun kaliteSec(q: Int) { kaliteElle = true; kalite = q; emir(Cekirdek.KALITE, q) }
 
@@ -199,6 +245,7 @@ object Uyg {
             o.getLong("surum"), o.getInt("nesil"), o.getBoolean("hazir"), o.getString("asama"), o.getString("neden"), o.getString("ad"), o.getString("kimlik"),
             o.getBoolean("oda"), o.getInt("ekranlar"), o.getInt("ekran"), o.getBoolean("gizli"), o.getBoolean("ses"), o.getJSONArray("odadakiler").let { a -> List(a.length()) { a.getString(it) } },
             o.getInt("kalan_dk"), o.getJSONArray("sohbet").let { a: JSONArray -> List(a.length()) { i -> a.getJSONObject(i).let { Satir(it.getString("kim"), it.getString("yazi"), it.getBoolean("ben")) } } },
+            o.getBoolean("kontrol"), o.getBoolean("istenir"), o.getString("istek"), o.getBoolean("yazar"), o.getInt("tutulan"), o.getBoolean("pano"), o.getInt("pano_no"), o.getInt("titre"), o.getInt("engel"),
         )
         el.post { yeni(y) }
         return y.surum
@@ -209,7 +256,10 @@ object Uyg {
         val once = d.asama
         // Yazilan sifre listemdeki bu kisinin (ad degil, anahtar ayni) kayitli sifresiyse sormaya gerek yok.
         if (y.asama == "soru" && arkadaslar.any { it.id == y.kimlik && it.sifre == sifre }) { d = y.copy(asama = "ariyor"); if (onayli != nesil) { onayli = nesil; emir(Cekirdek.CEVAP, nesil) }; return }
+        val (eskiPano, izin) = d.panoNo to d.kontrol
         d = y
+        if (y.panoNo != eskiPano && y.panoNo > 0) panoGeldi()
+        if (kontrolde && y.kontrol && !izin) soyle("Kontrol artık sende")
         if (y.asama == "izliyor" && once != "izliyor") {
             if (y.oda) { kime = y.ad; return }
             oku()

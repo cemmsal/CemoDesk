@@ -19,6 +19,7 @@ try {
   Compress-Archive "$is\zip\*" "$is\CemoDesk.zip"
   $m=(Get-ChildItem "$env:ProgramData\Microsoft\Windows Defender\Platform" -Recurse -Filter MpCmdRun.exe -ErrorAction SilentlyContinue | Sort-Object FullName | Select-Object -Last 1).FullName; if (-not $m) { $m="$env:ProgramFiles\Windows Defender\MpCmdRun.exe" }
   Step 'Defender taramasi' { & $m -Scan -ScanType 3 -File "$is\CemoDesk.exe" -DisableRemediation }
+  Step 'Sahte sistem dosyasi denemesi' { python -I -X utf8 "$PSScriptRoot\sahte_dll.py" "$is\CemoDesk.exe" }
   Step 'Imza' { & "$cikti\imzala.exe" imza $anahtar $acik $surum "$is\CemoDesk.exe" $not "$is\guncelleme.txt" }
   Step 'Imza kontrolu' { & "$cikti\imzala.exe" kontrol $acik "$is\guncelleme.txt" "$is\CemoDesk.exe" }
   Step 'Kod yukleniyor' { git push origin HEAD }

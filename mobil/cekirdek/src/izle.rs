@@ -1,5 +1,5 @@
 //! Izleme oturumu. Arayuz bunu sorar: durum (JSON), siradaki kare, imlecin yeri. Hicbir sey arayuzu bekletmez.
-use crate::{code, fast::{self, Hello, Line}, proto::*};
+use crate::{code, el::{El, Is, Olay, UZUN_MS}, fast::{self, Hello, Line}, proto::*};
 use anyhow::{Context, Result, anyhow, bail};
 use iroh::{Endpoint, EndpointId, SecretKey, endpoint::{Connection, ConnectionError}};
 use serde::Serialize;
@@ -18,6 +18,10 @@ const RETRY: Duration = Duration::from_secs(30);
 const MAX_LINES: usize = 200;
 /// Arka plandan donunce bu sure icinde hic veri gelmezse baglanti olmus sayilir: telefon uyurken saat de durur.
 const DONUS: Duration = Duration::from_secs(3);
+/// Imlecin yeri, son hareketimden bu kadar sonraya kadar bendekidir: karsidan donmesi beklenmez, gecikme gorunmez.
+const YEREL: Duration = Duration::from_millis(700);
+/// "Telefona kopyala" cevabi bu sure icinde gelmezse sonradan gelen pano alinmaz.
+const PANO: Duration = Duration::from_millis(2500);
 /// Yayin modu: yalnizca izleyene en iyi goruntu.
 pub const WATCH: u8 = 4;
 
@@ -49,6 +53,21 @@ pub struct Durum {
     pub gizli: bool,
     pub odadakiler: Vec<String>,
     pub kalan_dk: u16,
+    /// Fare ve klavye iznim var mi; yoksa istenebilir mi; istegin sonucu: "", "bekliyor", "ret".
+    pub kontrol: bool,
+    pub istenir: bool,
+    pub istek: &'static str,
+    /// PC telefon klavyesini taniyor mu (CAP_TEXT)?
+    pub yazar: bool,
+    /// Sonraki tusa ya da tiklamaya eklenecek Ctrl, Shift, Alt (bit 0, 1, 2).
+    pub tutulan: u8,
+    /// Ortak pano acik mi; "Telefona kopyala"nin getirdigi yazinin sayisi.
+    pub pano: bool,
+    pub pano_no: u32,
+    /// Basili tutma sag tik oldu: telefon titresin.
+    pub titre: u32,
+    /// Girdi neden calismiyor, sayilari PC'deki sys::block_state ile ayni.
+    pub engel: u8,
     pub sohbet: Vec<Satir>,
 }
 
@@ -105,6 +124,14 @@ pub struct Ic {
     /// Goruntunun geldigi uc nokta; ag degisince ona da haber verilir.
     hat: Mutex<Option<Endpoint>>,
     kalite: AtomicU32,
+    el: Mutex<El>,
+    /// Son gonderdigim imlec yeri, 0..1.
+    yerel: Mutex<Option<(f32, f32, Instant)>>,
+    pano: Mutex<(Option<Instant>, String)>,
+    /// Basili fare dugmeleri ve her biriyle birlikte basilan Ctrl, Shift, Alt: dugme kalkinca ayni tuslar birakilir.
+    basili: Mutex<[Option<u8>; 3]>,
+    /// Kontrol ekrani acik.
+    kontrolde: AtomicBool,
 }
 
 fn kilit<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -123,11 +150,114 @@ impl Ic {
         s.surum += 1;
         self.degisti.notify_all();
     }
+    fn izinli(&self) -> bool {
+        let d = kilit(&self.st);
+        d.kontrol && d.asama == Asama::Izliyor && self.kontrolde.load(SeqCst) && !self.duraklat.load(SeqCst)
+    }
+    /// Karsidaki imlec, 0..1.
+    fn uzak_imlec(&self) -> Option<(f32, f32)> {
+        let v = self.imlec.load(SeqCst);
+        (v >> 32 != 0).then(|| ((v >> 16 & 0xffff) as f32 / 65535.0, (v & 0xffff) as f32 / 65535.0))
+    }
+    fn git(&self, x: f32, y: f32) {
+        if self.izinli() {
+            let (x, y) = (x.clamp(0.0, 1.0), y.clamp(0.0, 1.0));
+            *kilit(&self.yerel) = Some((x, y, Instant::now()));
+            self.yolla(ToHost::MouseMove { x: (x * 65535.0).round() as u16, y: (y * 65535.0).round() as u16 });
+        }
+    }
+    fn oynat(&self, dx: f32, dy: f32) {
+        let y = *kilit(&self.yerel);
+        let (x, y) = match y {
+            Some((x, y, t)) if t.elapsed() < YEREL => (x, y),
+            y => self.uzak_imlec().or(y.map(|y| (y.0, y.1))).unwrap_or((0.5, 0.5)),
+        };
+        self.git(x + dx, y + dy);
+    }
+    /// 0 sol, 1 sag, 2 orta.
+    fn dugme(&self, button: u8, down: bool) {
+        if !self.izinli() { return }
+        // Ctrl ile tiklama: dugmeden once basilir, birakinca birakilir. Oteki dugmenin de tuttugu tusa dokunulmaz.
+        let t = kilit(&self.st).tutulan;
+        let t = {
+            let mut b = kilit(&self.basili);
+            let Some(x) = b.get_mut(button as usize) else { return };
+            let t = match (down, *x) { (true, None) => t, (false, Some(t)) => t, _ => return };
+            *x = None;
+            let t2 = t & !b.iter().flatten().fold(0, |a, v| a | v);
+            b[button as usize] = down.then_some(t);
+            t2
+        };
+        let ek = (0..3).filter(|i| t >> i & 1 == 1).map(|i| tus(i, down)).collect::<Vec<_>>();
+        if down {
+            self.girdi(ek.into_iter().chain([ToHost::Button { button, down }]));
+        } else {
+            self.girdi([ToHost::Button { button, down }].into_iter().chain(ek));
+            self.tutulan();
+        }
+    }
+    fn uygula(&self, i: Is) {
+        match i {
+            Is::Oynat(x, y) => self.oynat(x, y),
+            Is::Git(x, y) => self.git(x, y),
+            Is::Dugme(n, b) => self.dugme(n, b),
+            Is::Teker(dx, dy) => self.girdi([ToHost::Wheel { dx, dy }]),
+            Is::Say(_) => {}
+        }
+    }
+    /// Basili ne varsa biraktirir; yarim kalan hareket ve beklenen pano da unutulur.
+    fn birak(&self) {
+        let _ = kilit(&self.el).birak();
+        *kilit(&self.basili) = [None; 3];
+        *kilit(&self.pano) = (None, String::new());
+        self.tutulan();
+        self.yolla(ToHost::ReleaseAll);
+    }
+    /// Imlecin eski ekrandaki yeri yenisinde gecmez.
+    fn ekran_degisti(&self) {
+        self.birak();
+        *kilit(&self.yerel) = None;
+        self.imlec.store(0, SeqCst);
+    }
+    /// Kontrol ederken gecikme, yayin kalitesinden onemlidir.
+    fn kalite_yolla(&self) {
+        let q = match self.kalite.load(SeqCst) { 0 => WATCH, q => q as u8 - 1 };
+        self.yolla(ToHost::Quality(if q == WATCH && self.kontrolde.load(SeqCst) { 0 } else { q }));
+    }
+    /// Fare ve tus yalnizca izin varken ve ekran ondeyken cikar; PC de kendi iznine ayrica bakar.
+    fn girdi(&self, l: impl IntoIterator<Item = ToHost>) {
+        if self.izinli() {
+            l.into_iter().for_each(|m| self.yolla(m));
+        }
+    }
+    /// Basili sayilan Ctrl, Shift, Alt'i alir ve siler.
+    fn tutulan(&self) -> Vec<u8> {
+        let t = kilit(&self.st).tutulan;
+        if t != 0 {
+            self.guncelle(|d| d.tutulan = 0);
+        }
+        (0..3).filter(|i| t >> i & 1 == 1).collect()
+    }
     fn yolla(&self, m: ToHost) {
         if let Some(t) = &*kilit(&self.tx) {
             let _ = t.send(m);
         }
     }
+}
+
+/// (sanal tus, tarama kodu, ek tus). Sira iki uygulamada da ayni: kopru.rs.
+const TUSLAR: [(u16, u16, bool); 32] = [
+    (0x11, 0x1D, false), (0x10, 0x2A, false), (0x12, 0x38, false), (0x5B, 0x5B, true), (0x1B, 0x01, false), (0x09, 0x0F, false), (0x0D, 0x1C, false), (0x08, 0x0E, false), (0x2E, 0x53, true),
+    (0x25, 0x4B, true), (0x26, 0x48, true), (0x27, 0x4D, true), (0x28, 0x50, true), (0x24, 0x47, true), (0x23, 0x4F, true), (0x21, 0x49, true), (0x22, 0x51, true), (0x2C, 0x37, true),
+    (0x70, 0x3B, false), (0x71, 0x3C, false), (0x72, 0x3D, false), (0x73, 0x3E, false), (0x74, 0x3F, false), (0x75, 0x40, false), (0x76, 0x41, false), (0x77, 0x42, false), (0x78, 0x43, false), (0x79, 0x44, false), (0x7A, 0x57, false), (0x7B, 0x58, false),
+    (0x2D, 0x52, true), (0x14, 0x3A, false),
+];
+/// Buyuk harf ve rakamlar kendi kodlariyla yazilir. Sira: kopru.rs.
+const KISAYOL: [&[u8]; 8] = [&[2, 5], &[0, 1, 4], &[3, b'D'], &[0, b'C'], &[0, b'V'], &[0, b'X'], &[0, b'Z'], &[0, b'Y']];
+
+fn tus(n: u8, down: bool) -> ToHost {
+    let (vk, scan, ext) = TUSLAR.get(n as usize).copied().unwrap_or((n as u16, 0, false));
+    ToHost::Key { vk, scan, ext, down }
 }
 
 pub struct Izleyici { rt: tokio::runtime::Runtime, ic: Arc<Ic>, ep: Arc<tokio::sync::OnceCell<Endpoint>>, ad: Mutex<String>, is: Mutex<Option<tokio::task::JoinHandle<()>>> }
@@ -167,6 +297,7 @@ impl Izleyici {
             _ => return false,
         };
         self.bitir();
+        self.ic.kontrolde.store(false, SeqCst);
         if self.ic.duraklat.swap(false, SeqCst) {
             self.ic.beklet.store(0, SeqCst);
             *kilit(&self.ic.son_an) = None;
@@ -268,6 +399,9 @@ impl Izleyici {
             return;
         }
         ic.beklet.store(sn.unwrap_or(0).into(), SeqCst);
+        if sn.is_some() {
+            ic.birak(); // basili dugme karsida kalmasin, donuste eski dokunus tamamlanmasin
+        }
         *kilit(&ic.son_an) = sn.map(|s| std::time::SystemTime::now() + Duration::from_secs(s.into()));
         ic.hoparlor.one(sn.is_none());
         ic.ses_iste();
@@ -302,14 +436,115 @@ impl Izleyici {
         }
     }
 
+    /// Secili ekrana gore 0..65535.
+    pub fn fare(&self, x: u16, y: u16) {
+        self.ic.git(x as f32 / 65535.0, y as f32 / 65535.0);
+    }
+    pub fn dugme(&self, button: u8, down: bool) {
+        self.ic.dugme(button, down);
+    }
+    /// Ham dokunus (bkz. el.rs). Donen: telefondaki goruntu nasil buyusun ve kaysin.
+    pub fn dokun(&self, o: Olay) -> Option<crate::el::Bak> {
+        let mut e = kilit(&self.ic.el);
+        if !self.ic.izinli() {
+            let _ = e.birak();
+            return None;
+        }
+        let (l, b) = e.olay(o);
+        for i in l {
+            if let Is::Say(n) = i {
+                let ic = self.ic.clone();
+                self.rt.spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(UZUN_MS)).await;
+                    let mut e = kilit(&ic.el);
+                    if let Some(l) = e.uzun(n).filter(|_| ic.izinli()) {
+                        l.into_iter().for_each(|i| ic.uygula(i));
+                        ic.guncelle(|d| d.titre += 1);
+                    }
+                });
+            }
+            self.ic.uygula(i);
+        }
+        b
+    }
+    /// Kontrol ekrani acildi / kapandi.
+    pub fn kontrolde(&self, b: bool) {
+        if self.ic.kontrolde.swap(b, SeqCst) != b {
+            if !b { self.ic.birak() }
+            self.ic.kalite_yolla();
+        }
+    }
+    /// Secili yaziyi bilgisayarda kopyalatir; gelince `pano_no` artar.
+    pub fn kopyala(&self) {
+        *kilit(&self.ic.pano) = (Some(Instant::now()), String::new());
+        self.kisayol(3);
+    }
+    pub fn pano_al(&self) -> String {
+        std::mem::take(&mut kilit(&self.ic.pano).1)
+    }
+    /// Telefondaki yazi: ortak pano aciksa oradan yapistirilir, degilse harf harf yazilir.
+    pub fn yapistir(&self, s: &str) {
+        self.ic.tutulan();
+        if kilit(&self.ic.st).pano {
+            let mut n = s.len().min(crate::clip::MAX_TEXT);
+            while !s.is_char_boundary(n) { n -= 1 }
+            self.ic.girdi([ToHost::Clip(s[..n].into())]);
+            self.kisayol(4);
+        } else {
+            self.metin(s);
+        }
+    }
+    pub fn teker(&self, dx: i16, dy: i16) {
+        self.ic.girdi([ToHost::Wheel { dx, dy }]);
+    }
+    /// Ctrl, Shift ya da Alt'i sonraki tus icin tut / birak.
+    pub fn tut(&self, n: u8) {
+        if n < 3 { self.ic.guncelle(|d| d.tutulan ^= 1 << n) }
+    }
+    /// Bir tusa basip birakir; tutulanlar onunla birlikte basilir.
+    /// `ek`: gercek klavyede birlikte basilan Ctrl, Shift, Alt (bit 0, 1, 2). `n` buyuk harf ya da rakam da olabilir.
+    pub fn bas(&self, n: u8, ek: u8) {
+        if (n as usize) < TUSLAR.len() || n.is_ascii_uppercase() || n.is_ascii_digit() {
+            let mut t = self.ic.tutulan();
+            t.extend((0..3).filter(|i| ek >> i & 1 == 1 && !t.contains(i)).collect::<Vec<_>>());
+            t.push(n);
+            self.birlikte(&t);
+        }
+    }
+    pub fn kisayol(&self, n: u8) {
+        if let Some(l) = KISAYOL.get(n as usize) { self.birlikte(l) }
+    }
+    fn birlikte(&self, l: &[u8]) {
+        self.ic.girdi(l.iter().map(|n| tus(*n, true)).chain(l.iter().rev().map(|n| tus(*n, false))));
+    }
+    /// Klavyeden yazilan. Ctrl tutuluyorsa harf degil kisayoldur.
+    pub fn metin(&self, s: &str) {
+        let t = self.ic.tutulan();
+        // Klavye bazen bir kelimeyi birden verir; o kisayol degildir, yazilir.
+        if let (false, [c]) = (t.is_empty(), s.as_bytes()) && c.is_ascii_alphanumeric() {
+            self.birlikte(&[&t[..], &[c.to_ascii_uppercase()]].concat());
+        } else if kilit(&self.ic.st).yazar {
+            let v: Vec<char> = s.chars().take(4000).collect();
+            self.ic.girdi(v.chunks(MAX_TYPE).map(|p| ToHost::Text(p.iter().collect())));
+        }
+    }
+    pub fn kontrol_iste(&self) {
+        let d = kilit(&self.ic.st);
+        if d.kontrol || !d.istenir || d.istek == "bekliyor" { return }
+        drop(d);
+        self.ic.guncelle(|d| d.istek = "bekliyor");
+        self.ic.yolla(ToHost::AskControl);
+    }
+
     pub fn ekran_sec(&self, n: u8) {
         self.ic.guncelle(|d| if n < d.ekranlar { d.ekran = n });
+        self.ic.ekran_degisti();
         self.ic.yolla(ToHost::Monitor(n));
     }
 
     pub fn kalite(&self, q: u8) {
         self.ic.kalite.store(q as u32 + 1, SeqCst);
-        self.ic.yolla(ToHost::Quality(q));
+        self.ic.kalite_yolla();
     }
 
     pub fn yaz(&self, s: &str) {
@@ -321,6 +556,9 @@ impl Izleyici {
 
     /// -1: gorunmuyor; degilse x << 16 | y.
     pub fn imlec(&self) -> i64 {
+        if let Some((x, y, _)) = kilit(&self.ic.yerel).filter(|y| y.2.elapsed() < YEREL) {
+            return ((x * 65535.0).round() as i64) << 16 | (y * 65535.0).round() as i64;
+        }
         let v = self.ic.imlec.load(SeqCst);
         if v >> 32 == 0 { -1 } else { (v & 0xffff_ffff) as i64 }
     }
@@ -411,6 +649,8 @@ impl Drop for Kapat {
         k.bekle = true;
         drop(k);
         self.0.imlec.store(0, SeqCst);
+        *kilit(&self.0.yerel) = None;
+        self.0.birak();
         self.0.hoparlor.izin(false);
         self.1.close(0u8.into(), b"kapatildi");
     }
@@ -447,8 +687,8 @@ async fn oturum(ic: &Arc<Ic>, ep: &Endpoint, hedef: &Hedef, ad: &str, sifre: &st
         Err(neden) => return Ok(Son::Bitti(neden)),
     };
     let _kapat = Kapat(ic.clone(), conn.clone());
-    let (isim, ses, ekranlar, yetenek) = match timeout(Duration::from_secs(20), recv_caps(&mut rx, MAX_HELLO)).await?? {
-        (ToViewer::Accepted { name, sound, monitors, .. }, c) => (clean_name(&name), sound, monitors.clamp(1, 8), c),
+    let (isim, kontrol, ses, pano, ekranlar, yetenek) = match timeout(Duration::from_secs(20), recv_caps(&mut rx, MAX_HELLO)).await?? {
+        (ToViewer::Accepted { name, control, sound, clip, monitors }, c) => (clean_name(&name), control && !oda, sound, clip && !oda, monitors.clamp(1, 8), c),
         (ToViewer::Rejected(n), _) => return Ok(Son::Bitti(n.chars().take(200).collect())),
         _ => bail!("Beklenmeyen yanıt geldi."),
     };
@@ -460,15 +700,16 @@ async fn oturum(ic: &Arc<Ic>, ep: &Endpoint, hedef: &Hedef, ad: &str, sifre: &st
     ic.son_onay.store(0, SeqCst);
     ic.guncelle(|d| {
         (d.asama, d.ad, d.oda, d.ses, d.ekranlar) = (Asama::Izliyor, isim, oda, ses, ekranlar);
+        (d.kontrol, d.istenir, d.istek, d.yazar, d.tutulan) = (kontrol, !oda && yetenek & CAP_ASK != 0, "", yetenek & CAP_TEXT != 0, 0);
+        (d.pano, d.engel) = (pano, 0);
         // Kopukken karartilmis olabilir: donuste odanin ilk haberi gelene kadar eski goruntu acilmaz.
         d.gizli = oda && geri;
         d.kimlik = if oda { String::new() } else { id.to_z32() };
         d.ekran = if geri { d.ekran.min(ekranlar - 1) } else { 0 };
     });
     if !oda {
-        // Telefon yalnizca izler: en iyi goruntu, kontrol hic istenmez.
-        let q = ic.kalite.load(SeqCst);
-        let _ = itx.send(ToHost::Quality(if q == 0 { WATCH } else { q as u8 - 1 }));
+        // Once izlenir: en iyi goruntu. Kontrol ancak ekrandaki dugmeyle istenir.
+        ic.kalite_yolla();
         let n = kilit(&ic.st).ekran;
         if n > 0 {
             let _ = itx.send(ToHost::Monitor(n));
@@ -520,8 +761,12 @@ async fn oturum(ic: &Arc<Ic>, ep: &Endpoint, hedef: &Hedef, ad: &str, sifre: &st
         Ok::<_, anyhow::Error>(())
     };
     let giden = async {
-        while let Some(m) = irx.recv().await {
-            // Telefon karsida hicbir sey degistirmez; fare ve tus mesaji bu uygulamada hic uretilmez.
+        let mut sonraki = None;
+        while let Some(mut m) = match sonraki.take() { Some(m) => Some(m), None => irx.recv().await } {
+            // Yavas internette fare konumlari birikmesin: arka arkaya gelenlerin yalnizca sonuncusu gider.
+            while matches!(m, ToHost::MouseMove { .. }) && let Ok(n) = irx.try_recv() {
+                if matches!(n, ToHost::MouseMove { .. }) { m = n } else { sonraki = Some(n); break }
+            }
             if oda && matches!(m, ToHost::Monitor(_) | ToHost::Quality(_)) || matches!(m, ToHost::Away(_)) && yetenek & CAP_AWAY == 0 {
                 continue;
             }
@@ -538,10 +783,30 @@ async fn oturum(ic: &Arc<Ic>, ep: &Endpoint, hedef: &Hedef, ad: &str, sifre: &st
                     ic.hoparlor.izin(b);
                     ic.guncelle(|d| d.ses = b);
                 }
-                ToViewer::Monitors(n) => ic.guncelle(|d| {
-                    d.ekranlar = n.clamp(1, 8);
-                    d.ekran = d.ekran.min(d.ekranlar - 1);
-                }),
+                ToViewer::Control(b) => {
+                    ic.birak();
+                    ic.guncelle(|d| (d.kontrol, d.istek) = (b && !oda, ""));
+                }
+                ToViewer::ClipOn(b) => ic.guncelle(|d| d.pano = b && !oda),
+                // Karsinin panosu yalnizca "Telefona kopyala"dan hemen sonra alinir, baska zaman atilir.
+                ToViewer::Clip(t) => {
+                    let mut p = kilit(&ic.pano);
+                    if p.0.take_if(|a| a.elapsed() < PANO).is_some() && !oda {
+                        p.1 = t;
+                        drop(p);
+                        ic.guncelle(|d| d.pano_no += 1);
+                    }
+                }
+                ToViewer::Blocked(n) => ic.guncelle(|d| d.engel = n),
+                ToViewer::ControlNo => ic.guncelle(|d| d.istek = "ret"),
+                ToViewer::Monitors(n) => {
+                    let once = kilit(&ic.st).ekran;
+                    ic.guncelle(|d| {
+                        d.ekranlar = n.clamp(1, 8);
+                        d.ekran = d.ekran.min(d.ekranlar - 1);
+                    });
+                    if kilit(&ic.st).ekran != once { ic.ekran_degisti() }
+                }
                 ToViewer::Chat { from, text } => {
                     let (kim, yazi) = (if from.is_empty() { from } else { clean_name(&from) }, clean_text(&text));
                     ic.guncelle(|d| satir(d, Satir { ben: !kim.is_empty() && if d.oda { kim == ad } else { kim != d.ad }, kim, yazi }));
@@ -676,5 +941,74 @@ mod tests {
         assert_eq!(kilit(&i.ic.kare).yolda.len(), 2);
         assert!(i.cozuldu(bir) && i.cozuldu(iki) && !i.cozuldu(iki));
         assert_eq!(i.olcum().kare, 2);
+    }
+
+    fn kontrollu() -> (Ic, mpsc::UnboundedReceiver<ToHost>) {
+        let (ic, (tx, rx)) = (Ic::default(), mpsc::unbounded_channel());
+        *kilit(&ic.tx) = Some(tx);
+        ic.kontrolde.store(true, SeqCst);
+        ic.guncelle(|d| (d.asama, d.kontrol) = (Asama::Izliyor, true));
+        (ic, rx)
+    }
+    fn gidenler(rx: &mut mpsc::UnboundedReceiver<ToHost>) -> Vec<String> {
+        std::iter::from_fn(|| rx.try_recv().ok()).map(|m| match m {
+            ToHost::Key { vk, down, .. } => format!("{vk:x}{}", if down { '+' } else { '-' }),
+            ToHost::Button { button, down } => format!("d{button}{}", if down { '+' } else { '-' }),
+            ToHost::ReleaseAll => "birak".into(),
+            ToHost::MouseMove { .. } => "git".into(),
+            _ => "?".into(),
+        }).collect()
+    }
+
+    /// Dugme basiliyken Ctrl secimi degisse de Ctrl karsida basili kalmaz.
+    #[test]
+    fn modifier_is_released_with_its_button() {
+        let (ic, mut rx) = kontrollu();
+        ic.guncelle(|d| d.tutulan = 1);
+        ic.dugme(0, true);
+        ic.guncelle(|d| d.tutulan = 2);
+        ic.dugme(0, false);
+        assert_eq!(gidenler(&mut rx), ["11+", "d0+", "d0-", "11-"]);
+        assert_eq!(kilit(&ic.st).tutulan, 0);
+        // Ayni dugmeye ikinci basis sayilmaz; iki dugme Ctrl'yi paylasirsa son kalkan birakir.
+        ic.guncelle(|d| d.tutulan = 1);
+        ic.dugme(0, true);
+        ic.dugme(0, true);
+        ic.dugme(1, true);
+        ic.dugme(0, false);
+        ic.dugme(1, false);
+        ic.dugme(1, false);
+        assert_eq!(gidenler(&mut rx), ["11+", "d0+", "d1+", "d0-", "d1-", "11-"]);
+    }
+
+    /// Izin yokken, kontrol ekrani kapaliyken, kopukken ve arka planda hicbir girdi cikmaz.
+    #[test]
+    fn input_needs_permission_and_open_screen() {
+        let (ic, mut rx) = kontrollu();
+        let dene = |ic: &Ic| { ic.dugme(0, true); ic.dugme(0, false); ic.git(0.5, 0.5); };
+        ic.kontrolde.store(false, SeqCst);
+        dene(&ic);
+        ic.kontrolde.store(true, SeqCst);
+        ic.guncelle(|d| d.kontrol = false);
+        dene(&ic);
+        ic.guncelle(|d| (d.kontrol, d.asama) = (true, Asama::Kopuk));
+        dene(&ic);
+        ic.guncelle(|d| d.asama = Asama::Izliyor);
+        ic.duraklat.store(true, SeqCst);
+        dene(&ic);
+        assert!(gidenler(&mut rx).is_empty());
+        ic.duraklat.store(false, SeqCst);
+        dene(&ic);
+        assert_eq!(gidenler(&mut rx), ["d0+", "d0-", "git"]);
+    }
+
+    /// Birakinca beklenen pano da unutulur: sonraki baglantinin panosu telefona alinmaz.
+    #[test]
+    fn letting_go_forgets_the_awaited_copy() {
+        let (ic, mut rx) = kontrollu();
+        *kilit(&ic.pano) = (Some(Instant::now()), "eski".into());
+        ic.birak();
+        assert!(matches!(&*kilit(&ic.pano), (None, s) if s.is_empty()));
+        assert_eq!(gidenler(&mut rx), ["birak"]);
     }
 }

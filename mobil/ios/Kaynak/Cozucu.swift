@@ -159,6 +159,9 @@ final class GoruntuUI: UIView {
     private var baglanti: CADisplayLink?
     private var cozucu: Cozucu?
     var imlecVar = true
+    /// Imlec yer degistirince, ekranin 0..1'i.
+    var oynadi: (CGFloat, CGFloat) -> Void = { _, _ in }
+    private var son: Int64 = -1
 
     func baslat(_ boyut: @escaping (CGSize) -> Void) {
         guard let k = layer as? AVSampleBufferDisplayLayer else { return }
@@ -181,6 +184,7 @@ final class GoruntuUI: UIView {
 
     @objc private func kay() {
         let k = imlecVar ? cemo_imlec() : -1
+        if k != son { son = k; if k >= 0 { oynadi(CGFloat(k >> 16) / 65535, CGFloat(k & 0xffff) / 65535) } }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         imlec.isHidden = k < 0
@@ -191,8 +195,9 @@ final class GoruntuUI: UIView {
 
 struct Goruntu: UIViewRepresentable {
     var imlec: Bool
+    var oynadi: (CGFloat, CGFloat) -> Void
     var boyut: (CGSize) -> Void
     func makeUIView(context: Context) -> GoruntuUI { let v = GoruntuUI(); v.baslat(boyut); return v }
-    func updateUIView(_ v: GoruntuUI, context: Context) { v.imlecVar = imlec }
+    func updateUIView(_ v: GoruntuUI, context: Context) { v.imlecVar = imlec; v.oynadi = oynadi }
     static func dismantleUIView(_ v: GoruntuUI, coordinator: ()) { v.bitir() }
 }

@@ -38,6 +38,7 @@ pub fn pc_name() -> &'static str {
 
 /// Program klasorune (or. Indirilenler) konmus sahte bir DLL yuklenmesin: Windows dosyalari yalnizca System32'den alinir.
 /// Acilista baglananlar icin `_load_config_used` (DependentLoadFlags; 148 bayttan kisaysa Windows yok sayiyor), sonradan yuklenenler icin `harden`.
+/// Windows'un kendi parcalarinin istedikleri icin manifestteki liste (build.rs).
 #[repr(C, align(8))]
 pub struct LoadConfig { size: u32, a: [u32; 5], b: [u64; 6], heap: u32, csd: u16, dependent: u16, c: [u64; 30] }
 #[unsafe(no_mangle)]
@@ -183,8 +184,9 @@ mod tests {
         let pe = u(0x3c, 4);
         let opt = pe + 24;
         assert_eq!(u(opt, 2), 0x20b);
-        let (rva, secs) = (u(opt + 112 + 10 * 8, 4), opt + u(pe + 20, 2));
-        let at = (0..u(pe + 6, 2)).map(|i| secs + i * 40).find(|s| (u(s + 12, 4)..u(s + 12, 4) + u(s + 16, 4)).contains(&rva)).map(|s| rva - u(s + 12, 4) + u(s + 20, 4)).expect("yukleme basligi yok");
+        let secs = opt + u(pe + 20, 2);
+        let off = |rva: usize| (0..u(pe + 6, 2)).map(|i| secs + i * 40).find(|s| (u(s + 12, 4)..u(s + 12, 4) + u(s + 16, 4)).contains(&rva)).map(|s| rva - u(s + 12, 4) + u(s + 20, 4)).expect("baslik yok");
+        let at = off(u(opt + 112 + 10 * 8, 4));
         assert!(u(at, 4) >= 148 && u(at + 78, 2) == 0x800, "boy {} bayrak {:x}", u(at, 4), u(at + 78, 2));
     }
     #[test]

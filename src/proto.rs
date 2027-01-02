@@ -13,12 +13,16 @@ pub const CAP_CAM: u8 = 4;
 pub const CAP_AWAY: u8 = 8;
 /// Dosya ve pano resmi (bkz. bulk.rs).
 pub const CAP_BULK: u8 = 16;
+/// Telefon klavyesinden yazi (ToHost::Text).
+pub const CAP_TEXT: u8 = 32;
+/// Tek iletide yazilabilecek harf.
+pub const MAX_TYPE: usize = 256;
 /// Arka plandaki telefon en fazla bu kadar beklenir, sn.
 pub const MAX_AWAY: u16 = 300;
 /// "Koptu, geri gel" kapanis kodu. Diger kodlar bilerek kesildi demektir.
 pub const LOST: u32 = 77;
 #[cfg(windows)]
-pub const CAPS: u8 = CAP_ASK | CAP_VOICE | CAP_CAM | CAP_AWAY | CAP_BULK;
+pub const CAPS: u8 = CAP_ASK | CAP_VOICE | CAP_CAM | CAP_AWAY | CAP_BULK | CAP_TEXT;
 #[cfg(not(windows))]
 pub const CAPS: u8 = 0;
 /// Odadan ayrilma nedenleri (baglanti kapanis metni).
@@ -81,6 +85,8 @@ pub enum ToHost {
     Cam { on: bool, see: bool, nth: u8 },
     /// Telefon uygulamasi arka plana gecti: baglanti koparsa bu kadar saniye sormadan donebileyim. 0: dondum. (CAP_AWAY)
     Away(u16),
+    /// Telefon klavyesinden yazilan harfler: tus degil, harfin kendisi. Kontrol izni ister. (CAP_TEXT)
+    Text(String),
 }
 
 /// Bir karenin karsi taraftaki masrafi, ms.

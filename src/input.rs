@@ -100,7 +100,25 @@ impl Injector {
             }
             ToHost::Key { vk, scan, ext, down } => self.key(vk, scan, ext, down),
             ToHost::ReleaseAll => self.release_all(),
+            ToHost::Text(ref t) => self.text(t),
             _ => {}
+        }
+    }
+
+    /// Harfleri klavye duzeninden bagimsiz yazar. Satir sonu ve sekme gercek tustur, diger denetim karakterleri atilir.
+    fn text(&mut self, t: &str) {
+        for c in t.chars().take(crate::proto::MAX_TYPE) {
+            let key = match c { '\n' => Some((0x0D, 0x1C)), '\t' => Some((0x09, 0x0F)), _ => None };
+            if let Some((vk, scan)) = key {
+                self.key(vk, scan, false, true);
+                self.key(vk, scan, false, false);
+            } else if !c.is_control() {
+                for u in c.encode_utf16(&mut [0; 2]) {
+                    for f in [KEYBD_EVENT_FLAGS(0), KEYEVENTF_KEYUP] {
+                        emit(INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wScan: *u, dwFlags: KEYEVENTF_UNICODE | f, ..Default::default() } } });
+                    }
+                }
+            }
         }
     }
 

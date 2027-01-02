@@ -66,7 +66,7 @@ Kişiler, numaralar ve görüntüler örnektir.
 
 ## Telefon (deneme)
 
-Android ve iPhone uygulaması **deneme aşamasında** ve henüz buradan indirilemiyor. Bilgisayarın ya da odanın ekranını telefondan izlersin, sesini duyarsın ve yazışırsın. Başka uygulamaya geçersen bağlantın 5 dakikaya kadar bekler, sonra kapanır. Telefondan fare ve klavye kullanılmaz, sesli konuşma ve kamera yoktur.
+Android ve iPhone uygulaması **deneme aşamasında** ve henüz buradan indirilemiyor. Bilgisayarın ya da odanın ekranını telefondan izlersin, sesini duyarsın ve yazışırsın. Karşıdaki izin verirse bilgisayarı da telefondan kullanırsın: fare yüzeyi ya da doğrudan dokunma, klavye, Ctrl kısayolları, F tuşları ve Görev Yöneticisi gibi hazır eylemler. Başka uygulamaya geçersen bağlantın 5 dakikaya kadar bekler, sonra kapanır. Telefonda sesli konuşma ve kamera yoktur.
 
 ![Android uygulamasının arkadaş listesi ve numarayla bağlanma ekranları](docs/telefon.png)
 
@@ -93,7 +93,7 @@ Program ücretli bir imza sertifikasıyla imzalanmadığı için Windows ilk aç
 ## Bilinen sınırlar
 
 - Ekranını yalnızca Windows bilgisayar paylaşabilir. Windows 10'da geliştirildi ve denendi.
-- 0.11 ve daha eski sürümlerle bağlanamaz. Sesli konuşma, kontrol isteme ve odada kayıt için iki tarafta da 0.14, kamera için 0.15, telefonun 5 dakika beklenmesi için ekranını gösterende 0.15.1 gerekir.
+- 0.11 ve daha eski sürümlerle bağlanamaz. Sesli konuşma, kontrol isteme ve odada kayıt için iki tarafta da 0.14, kamera için 0.15, telefonun 5 dakika beklenmesi için ekranını gösterende 0.15.1, telefondan yazı yazmak için 0.16.2 gerekir.
 - Kamera ve sesli konuşma yalnızca odada var, bire bir bağlantıda yok.
 - Yönetici olarak açılmış programları kontrol etmek için CemoDesk'in de yönetici olarak açılması gerekir.
 - Bazı oyunlar uzaktan gelen fare ve klavyeyi kabul etmez.

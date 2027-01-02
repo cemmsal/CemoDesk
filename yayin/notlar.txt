@@ -1,3 +1,6 @@
+- Telefondan kontrol: telefonundaki CemoDesk 0.2.1 ile izlerken "Kontrol"e bas, bilgisayarda kabul et. Fareyi, klavyeyi ve kısayolları telefondan kullan. Yazı yazmak için bilgisayarda bu sürüm gerekir.
+- Güvenlik: programın yanına (ör. İndirilenler klasörüne) konmuş sahte bir Windows dosyası artık çalışamaz. 0.16.1 ve öncesi bazı dosyalarda buna açıktı, herkesin güncellemesi önerilir.
+- Telefon uygulaması arka plandayken bilgisayar ona görüntü göndermez: internet ve işlemci boşa harcanmaz.
 - Ses çıkışını seç: sesi kulaklıktan, hoparlörden ya da monitörden duy. Ayarlar > "Ses ve mikrofon", "Sesi dene" ile kontrol et.
 - Daha sade çubuk: dosya gönderme, işaretleme ve kayıt artık üç nokta menüsünde, adlarıyla. Oda sahibinin düğmeleri de altta hep elinin altında.
 - Arkadaş listesi daha ferah.

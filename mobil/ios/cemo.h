@@ -15,4 +15,8 @@ bool cemo_ses(int16_t *p, int32_t kare);
 bool cemo_cozuldu(uint32_t seq);
 int64_t cemo_imlec(void);
 void cemo_yaz(const char *s);
+void cemo_metin(const char *s);
+void cemo_yapistir(const char *s);
+char *cemo_pano(void);
+int64_t cemo_dokun(bool yuzey, int32_t tur, int32_t no, float x, float y, float sx, float sy, float en, float boy, bool yakin, int64_t t);
 void cemo_emir(int32_t n, int32_t deger);

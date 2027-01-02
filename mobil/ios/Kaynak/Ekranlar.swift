@@ -114,22 +114,21 @@ private struct Arkadaslar: View {
     var body: some View {
         let hepsi = u.arkadaslar, cok = hepsi.count >= 8
         let ariyor = cok && !aranan.isEmpty
-        let fav = !ariyor && hepsi.count > 1 && u.liste == 1
-        let l = ariyor ? hepsi.filter { sade($0.ad).contains(aranan) } : fav ? hepsi.filter(\.yildizli) : Array(hepsi.dropFirst())
+        let fav = !ariyor && u.liste == 1
+        let l = ariyor ? hepsi.filter { sade($0.ad).contains(aranan) } : fav ? hepsi.filter(\.yildizli) : hepsi
         List {
             Group {
                 Text("Kimi izleyelim?").font(.title.bold()).accessibilityAddTraits(.isHeader)
                 if !u.d.hazir { Text("İnternete bağlanıyor...").font(.subheadline).foregroundStyle(r.soluk) }
                 if cok { arama }
-                if !ariyor, hepsi.count > 1 { Secim(l: [("Tümü", 0), ("Favoriler", 1)], deger: $u.liste) }
-                if let ilk = hepsi.first {
-                    if !ariyor, !fav { buyuk(ilk) }
-                } else { bos }
+                if hepsi.isEmpty { bos } else if !ariyor { Secim(l: [("Tümü", 0), ("Favoriler", 1)], simge: ["clock.arrow.circlepath", "star"], deger: $u.liste) }
             }
             .modifier(Sade(ust: 7))
             if ariyor && l.isEmpty { Text("\"\(ara.trimmingCharacters(in: .whitespaces))\" adında arkadaşın yok.").foregroundStyle(r.soluk).modifier(Sade(ust: 10)) }
-            if fav && l.isEmpty { Text("Henüz favorin yok. Tümü'nde bir arkadaşının yıldızına dokun, burada görünsün.").foregroundStyle(r.soluk).modifier(Sade(ust: 10)) }
-            bolum(ariyor || fav ? "" : "Diğer arkadaşların", l)
+            if fav && l.isEmpty && !hepsi.isEmpty { Text("Henüz favorin yok. Tümü'nde bir arkadaşının yıldızına dokun, burada görünsün.").foregroundStyle(r.soluk).modifier(Sade(ust: 10)) }
+            ForEach(l) { a in kisi(a, son: !ariyor && !fav && a.id == hepsi.first?.id).modifier(Sade(ust: 6)).modifier(islem(a)) }
+            // Ilk cekisten sonra bir daha cikmaz.
+            if u.ipucu, !l.isEmpty { Text("Kartı sağa çek: favori olur. Sola çek: listeden çıkar.").font(.subheadline).foregroundStyle(r.soluk).multilineTextAlignment(.center).frame(maxWidth: .infinity).modifier(Sade(ust: 8)) }
         }
         .listStyle(.plain).scrollContentBackground(.hidden).environment(\.defaultMinListRowHeight, 0)
         .scrollDismissesKeyboard(.immediately)
@@ -159,45 +158,42 @@ private struct Arkadaslar: View {
         }
     }
 
-    private func buyuk(_ a: Arkadas) -> some View {
-        Kart(kose: 28, ic: .init(top: 20, leading: 20, bottom: 20, trailing: 20), ara: 18) {
-            HStack(spacing: 14) {
-                Harf(ad: a.ad, boy: 64)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Son izlediğin").font(.footnote).foregroundStyle(r.soluk)
-                    Text(a.ad).font(.title2.bold()).lineLimit(1)
-                    Text(izin(a)).font(.subheadline).foregroundStyle(r.soluk)
+    /// Solda kisinin kapagi, yaninda adi. Kartin her yeri izlemeyi baslatir; yildiz ve uc nokta ayri.
+    private func kisi(_ a: Arkadas, son: Bool) -> some View {
+        let s = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        return HStack(spacing: 0) {
+            Button { u.izle(a.id, a.sifre, a.ad) } label: {
+                HStack(spacing: 14) {
+                    Kapak(ad: a.ad).frame(width: 112)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(a.ad).font(.headline).lineLimit(1)
+                        Text(son ? "Son izlediğin" : izin(a)).font(.footnote).foregroundStyle(r.soluk).lineLimit(1)
+                        Label("Ekranını izle", systemImage: "eye").font(.subheadline.weight(.semibold)).foregroundStyle(r.simge).lineLimit(1).padding(.top, 5)
+                    }
+                    .padding(.vertical, 12)
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
-                yildiz(a)
+                .frame(minHeight: 108)
             }
-            Dugme(ad: "Ekranını izle", simge: "eye") { u.izle(a.id, a.sifre, a.ad) }
+            .buttonStyle(Basma()).accessibilityLabel("\(a.ad) ekranını izle")
+            .overlay(alignment: .topLeading) { yildiz(a).padding(.leading, 68) }
+            Menu { secenekler(a) } label: {
+                Image(systemName: "ellipsis").rotationEffect(.degrees(90)).font(.system(size: 19, weight: .semibold)).foregroundStyle(r.soluk).frame(width: 48, height: 60).contentShape(Rectangle())
+            }
+            .accessibilityLabel("\(a.ad) için seçenekler")
         }
-        .modifier(islem(a))
+        .background(r.kart).clipShape(s).overlay { s.strokeBorder(r.cizgi) }
     }
 
-    @ViewBuilder private func bolum(_ baslik: String, _ l: [Arkadas]) -> some View {
-        if !l.isEmpty {
-            if !baslik.isEmpty { Text(baslik).font(.headline).accessibilityAddTraits(.isHeader).modifier(Sade(ust: 12, alt: 4)) }
-            ForEach(l) { a in
-                HStack(spacing: 12) {
-                    Harf(ad: a.ad, boy: 44)
-                    VStack(alignment: .leading) { Text(a.ad).fontWeight(.semibold).lineLimit(1); Text(izin(a)).font(.footnote).foregroundStyle(r.soluk) }
-                    Spacer(minLength: 0)
-                    yildiz(a)
-                    Dugme(ad: "İzle", tur: .yumusak, boy: 46, genis: false) { u.izle(a.id, a.sifre, a.ad) }.accessibilityLabel("\(a.ad) ekranını izle")
-                }
-                .padding(.leading, 14).padding(.trailing, 12).frame(minHeight: 70)
-                .background(r.kart, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .overlay { RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(r.cizgi) }
-                .modifier(Sade(ust: 4, alt: 4)).modifier(islem(a))
-            }
-        }
+    @ViewBuilder private func secenekler(_ a: Arkadas) -> some View {
+        Button { u.izle(a.id, a.sifre, a.ad) } label: { Label("Ekranını izle", systemImage: "eye") }
+        Button { withAnimation { u.yildiz(a) } } label: { Label(a.yildizli ? "Favorilerden çıkar" : "Favorilere ekle", systemImage: a.yildizli ? "star.slash" : "star") }
+        Button(role: .destructive) { silinecek = a } label: { Label("Listeden çıkar", systemImage: "trash") }
     }
 
     private func yildiz(_ a: Arkadas) -> some View {
         Button { withAnimation { u.yildiz(a) } } label: {
-            Image(systemName: a.yildizli ? "star.fill" : "star").font(.system(size: 19)).foregroundStyle(a.yildizli ? r.uyari : r.soluk).frame(width: 44, height: 44).contentShape(Rectangle())
+            Image(systemName: a.yildizli ? "star.fill" : "star").font(.system(size: 19)).foregroundStyle(a.yildizli ? Color(hex: 0xFFD166) : .white).frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain).accessibilityLabel(a.yildizli ? "\(a.ad) favorilerden çıkar" : "\(a.ad) favorilere ekle")
     }
@@ -222,8 +218,8 @@ private struct Islem: ViewModifier {
     private var yazi: String { a.yildizli ? "Favoriden çıkar" : "Favori yap" }
     func body(content: Content) -> some View {
         content
-            .swipeActions(edge: .trailing, allowsFullSwipe: false) { Button(action: sil) { Label("Çıkar", systemImage: "trash") }.tint(.red) }
-            .swipeActions(edge: .leading, allowsFullSwipe: true) { Button(action: yildiz) { Label(yazi, systemImage: a.yildizli ? "star.slash" : "star.fill") }.tint(.orange) }
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) { Button { Uyg.bu.ipucu = false; sil() } label: { Label("Çıkar", systemImage: "trash") }.tint(.red) }
+            .swipeActions(edge: .leading, allowsFullSwipe: true) { Button { Uyg.bu.ipucu = false; yildiz() } label: { Label(yazi, systemImage: a.yildizli ? "star.slash" : "star.fill") }.tint(.orange) }
             .contextMenu {
                 Button(action: yildiz) { Label(yazi, systemImage: a.yildizli ? "star.slash" : "star") }
                 Button(role: .destructive, action: sil) { Label("Listeden çıkar", systemImage: "trash") }

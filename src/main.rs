@@ -2836,9 +2836,12 @@ impl App {
                             1 => if look::tile(ui, ikon::CONTENT_PASTE, "Pano", h.share_clip.load(SeqCst), true, "Ortak pano: birinizin kopyaladığını diğeriniz yapıştırabilir.") {
                                 flip(&h.share_clip);
                             },
-                            2 => if look::tile(ui, ikon::VOLUME_UP, "Ses", h.sound.load(SeqCst), true, "Sesi duysun\nBilgisayarından çıkan her ses gider: oyun, müzik, sesli sohbet.") {
-                                flip(&h.sound);
-                            },
+                            2 => {
+                                let on = h.sound.load(SeqCst);
+                                if look::tile(ui, if on { ikon::VOLUME_UP } else { ikon::VOLUME_OFF }, "Ses", on, true, if on { "Bilgisayarından çıkan her sesi duyuyor: oyun, müzik, sesli sohbet.\nKapatmak için bas." } else { "Bilgisayarının sesi gitmiyor. Paylaşmak için bas.\nÇıkan her ses gider: oyun, müzik, sesli sohbet." }) {
+                                    flip(&h.sound);
+                                }
+                            }
                             3 => if look::tile(ui, ikon::SCREEN_RECORD, "Kayıt", h.record.load(SeqCst), !never, if never { "Yetkiler'de bu kişi için \"İzin verme\" seçili." } else { "Kaydedebilsin\nEkranının ve paylaştığın sesin son 1 dakikasını kendi bilgisayarına video olarak kaydedebilir.\nBu izin bağlantıyla biter. Kalıcı izin arkadaşının Yetkiler'inde." }) {
                                 flip(&h.record);
                             },

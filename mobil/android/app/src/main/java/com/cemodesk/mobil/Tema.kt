@@ -80,7 +80,35 @@ object Simge {
     val uyari = daire(12f, 12f, 8.5f) + "M12,7.5v5.5M12,16.3v.1"
     val yildiz = "M12,3.5l2.6,5.4l5.9,.8l-4.3,4.1l1,5.900L12,16.900l-5.200,2.800l1,-5.900l-4.300,-4.100l5.900,-.8Z"
     val ara = daire(10.5f, 10.5f, 6f) + "M15,15l5,5"
+    val gecmis = "M4.5,12a7.700,7.700 0 1,0 2.300,-5.500L4.500,8.800M4.500,4.500v4.300h4.300M12.200,8v4.400l3,1.800"
+    val nokta = daire(12f, 5f, .7f) + daire(12f, 12f, .7f) + daire(12f, 19f, .7f)
     val cop = "M5,7h14M10,7V4.500h4V7M7,7l.8,12.500h8.4L17,7"
+    val imlec = "M6 3.500l12.500 8-5.700 1.200L10 18.500Z"
+    val klavye = "M5 6h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2ZM7 10h.01M10.300 10h.01M13.700 10h.01M17 10h.01M8 14h8"
+    val tuslar = "M6 4h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM15 4h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2h-3a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM6 13h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2ZM15 13h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2h-3a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2Z"
+    val eylem = "M13 3 5.500 13.500H11L10 21l8-11h-5.500Z"
+    val yapistir = "M9 5H7a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 3.500h6v3H9ZM12 10v6M9 13h6"
+    val kopyala = "M10 8h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2ZM16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"
+    val kes = "M6 4.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5ZM6 14.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5ZM8.200 8.400 20 17M8.200 15.600 20 7"
+    val gerial = "M8 4.500 4 8.500l4 4M4 8.500h10a5.500 5.500 0 0 1 0 11h-3"
+    val yinele = "M16 4.500l4 4-4 4M20 8.500H10a5.500 5.500 0 0 0 0 11h3"
+    val gorev = "M3 12h4l3-7 4 14 3-7h4"
+    val masaustu = "M5 4.500h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2ZM9 20h6M12 16.500V20"
+    val degistir = "M5.500 4h7a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM8.500 16v1.500a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V11a2 2 0 0 0-2-2H18"
+    val casagi = "M6 9.500l6 6 6-6"
+    val cyukari = "M6 14.500l6-6 6 6"
+    val okYukari = "M12,19V5M6,11l6,-6l6,6"
+    val okAsagi = "M12,5v14M6,13l6,6l6,-6"
+    val okSol = "M19,12H5M11,6l-6,6l6,6"
+    val okSag = "M5,12h14M13,6l6,6l-6,6"
+    private val buyutec = daire(10.5f, 10.5f, 6f) + "M15,15l5,5M8,10.5h5"
+    val sigdir = buyutec
+    val buyut = buyutec + "M10.5,8v5"
+    val tikla = daire(12f, 12f, 2.5f) + daire(12f, 12f, 7.5f)
+    val surukle = "M8,12h9M13.5,8l4,4l-4,4M5,8v8"
+    val basiliTut = daire(12f, 12f, 2.5f) + "M12,3.5v2M12,18.5v2M3.5,12h2M18.5,12h2"
+    val kaydir = "M8.5,19V5M5.5,8l3,-3l3,3M15.5,5v14M12.5,16l3,3l3,-3"
+    val parmakAc = "M14,10l6,-6M20,9V4h-5M10,14l-6,6M4,15v5h5"
 }
 
 @Composable
@@ -124,10 +152,30 @@ fun Kart(m: Modifier = Modifier, kose: Dp = 22.dp, ic: PaddingValues = PaddingVa
     Column(m.fillMaxWidth().clip(s).background(r.kart).border(1.dp, r.cizgi, s).padding(ic), Arrangement.spacedBy(ara), content = icerik)
 }
 
+private fun renkOf(ad: String) = kisiRenk[(ad.sumOf { it.code }).mod(kisiRenk.size)]
+private fun bas(ad: String) = ad.take(1).uppercase(java.util.Locale.forLanguageTag("tr"))
+
+/** Kisinin kapagi: kendi renginde tepeler ve bas harfi. Gercek ekranin resmi bilerek saklanmaz. */
+@Composable
+fun Kapak(ad: String, m: Modifier = Modifier) {
+    val k = renkOf(ad); val n = ad.sumOf { it.code }
+    Box(m.background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(androidx.compose.ui.graphics.lerp(k, Color.White, .22f), k))), Alignment.Center) {
+        Canvas(Modifier.matchParentSize()) {
+            val (w, h) = size.width to size.height; val t = (n % 5) / 10f
+            fun tepe(y: Float, x: Float, a: Float) = drawPath(androidx.compose.ui.graphics.Path().apply {
+                moveTo(0f, h * (y + .12f)); cubicTo(w * (x - .2f), h * (y - .1f), w * x, h * (y - .12f), w * (x + .15f), h * y); cubicTo(w * (x + .3f), h * (y + .12f), w * .9f, h * (y - .06f), w, h * (y + .02f)); lineTo(w, h); lineTo(0f, h); close()
+            }, Color.Black.copy(alpha = a))
+            drawCircle(Color.White.copy(alpha = .16f), w * .13f, androidx.compose.ui.geometry.Offset(w * (.2f + t * .3f), h * .24f))
+            tepe(.66f, .3f + t, .12f); tepe(.82f, .6f - t, .16f)
+        }
+        Yazi(bas(ad), boy = 34.sp, renk = Color.White, kalin = FontWeight.Bold)
+    }
+}
+
 @Composable
 fun Harf(ad: String, boy: Dp) =
-    Box(Modifier.size(boy).clip(CircleShape).background(kisiRenk[(ad.sumOf { it.code }).mod(kisiRenk.size)]), Alignment.Center) {
-        Yazi(ad.take(1).uppercase(java.util.Locale.forLanguageTag("tr")), boy = (boy.value * .44f).sp, renk = Color.White, kalin = FontWeight.SemiBold)
+    Box(Modifier.size(boy).clip(CircleShape).background(renkOf(ad)), Alignment.Center) {
+        Yazi(bas(ad), boy = (boy.value * .44f).sp, renk = Color.White, kalin = FontWeight.SemiBold)
     }
 
 @Composable

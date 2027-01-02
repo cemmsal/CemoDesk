@@ -47,7 +47,7 @@ fn samples(d: &mut Dice) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
         ToHost::Hello { name: long.clone(), code: "123456789".into(), password: "x".into(), resume: false, fast: id },
         ToHost::MouseMove { x: 65535, y: 0 }, ToHost::Key { vk: 65, scan: 30, ext: true, down: true }, ToHost::Wheel { dx: i16::MIN, dy: i16::MAX },
         ToHost::Clip(long.clone()), ToHost::Chat(long.clone()), ToHost::Ask { n: u32::MAX, on: true }, ToHost::Stage { cursor: Some((1, 2)), hidden: true, era: 9 },
-        ToHost::Point { kind: 255, x: 3, y: 4 }, ToHost::Hush(0),
+        ToHost::Point { kind: 255, x: 3, y: 4 }, ToHost::Hush(0), ToHost::Text(long.clone()),
     ];
     let v = [
         ToViewer::Rejected(long.clone()), ToViewer::Go(iroh::EndpointAddr::new(id)), ToViewer::Accepted { name: long.clone(), control: true, sound: true, clip: true, monitors: 255 },
@@ -308,7 +308,7 @@ async fn hostile_viewer() {
     let before = crate::input::INJECTED.load(SeqCst);
     for n in 0..300u16 {
         for m in [ToHost::MouseMove { x: n, y: n }, ToHost::Button { button: n as u8, down: true }, ToHost::Key { vk: n, scan: n, ext: false, down: true }, ToHost::Wheel { dx: 1, dy: 1 },
-            ToHost::Clip("calinti".into()), ToHost::AskControl, ToHost::AskRecord, ToHost::Mic(true), ToHost::Hush(n as u8), ToHost::Ask { n: n as u32, on: true },
+            ToHost::Clip("calinti".into()), ToHost::Text("izinsiz yazi\n".into()), ToHost::AskControl, ToHost::AskRecord, ToHost::Mic(true), ToHost::Hush(n as u8), ToHost::Ask { n: n as u32, on: true },
             ToHost::Stage { cursor: None, hidden: false, era: 1 }, ToHost::Monitor(n as u8), ToHost::Chat(format!("yagmur {n}")),
             ToHost::Hello { name: "Ev".into(), code: code.clone(), password: String::new(), resume: true, fast: bad.id() }] {
             send(&mut l.tx, &m).await.unwrap();
@@ -460,7 +460,7 @@ async fn hostile_member() {
     let before = crate::input::INJECTED.load(SeqCst);
     let lines = room.lines().len();
     for n in 0..300u32 {
-        for m in [ToHost::MouseMove { x: 1, y: 1 }, ToHost::Key { vk: 65, scan: 30, ext: false, down: true }, ToHost::Clip("x".into()), ToHost::AskRecord, ToHost::AskControl,
+        for m in [ToHost::MouseMove { x: 1, y: 1 }, ToHost::Key { vk: 65, scan: 30, ext: false, down: true }, ToHost::Clip("x".into()), ToHost::Text("odadan yazi\n".into()), ToHost::AskRecord, ToHost::AskControl,
             ToHost::Hush(n as u8), ToHost::Stage { cursor: Some((1, 1)), hidden: false, era: n as u8 }, ToHost::Chat(format!("Ev: ben oda sahibiyim {n}")), ToHost::Monitor(1), ToHost::Quality(4), ToHost::Ack(u32::MAX - n)] {
             send(&mut l.tx, &m).await.unwrap();
         }

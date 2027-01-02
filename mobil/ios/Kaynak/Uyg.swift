@@ -1,5 +1,6 @@
 import Network
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct Satir: Decodable, Hashable { var kim: String; var yazi: String; var ben: Bool }
 
@@ -19,6 +20,15 @@ struct Durum: Decodable {
     var odadakiler: [String] = []
     var kalan_dk = 0
     var sohbet: [Satir] = []
+    var kontrol = false
+    var istenir = false
+    var istek = ""
+    var yazar = false
+    var tutulan = 0
+    var pano = false
+    var pano_no = 0
+    var titre = 0
+    var engel = 0
 }
 
 private struct Ham: Decodable { var kare = 0; var bayt: Int64 = 0; var hazirlama = 0; var yol = 0; var dogrudan = true }
@@ -48,6 +58,15 @@ struct Olcum { var kare = 0; var ms = 0; var mbit = 0.0; var toplamMb = 0; var d
     /// Arkadas listesi: 0 tumu, 1 favoriler.
     @AppStorage("liste") var liste = 0
     @AppStorage("tasarruf") var tasarruf = true
+    /// Kontrol ekrani acik mi; ustte kisa sure gorunen bilgi.
+    @Published fileprivate(set) var kontrolde = false
+    @Published private(set) var bilgi = ""
+    /// Dikeyde ve yatayda en son secilen: 1 fare yuzeyi, 0 dokunulan yere tikla.
+    @AppStorage("yuzeyDikey") var yuzeyDikey = 1
+    @AppStorage("yuzeyYatay") var yuzeyYatay = 0
+    @AppStorage("rehber") var rehber = true
+    /// Arkadasi cekince ne olacagini anlatan satir; ilk cekisten sonra cikmaz.
+    @AppStorage("ipucu") var ipucu = true
 
     private(set) var deneme = false
     private var hedef = ""
@@ -97,7 +116,7 @@ struct Olcum { var kare = 0; var ms = 0; var mbit = 0.0; var toplamMb = 0; var d
     }
 
     func izle(_ h: String, _ s: String, _ ad: String) {
-        (hedef, sifre, kime, kapandi) = (h, s, ad, false)
+        (hedef, sifre, kime, kapandi, kontrolde, bilgi) = (h, s, ad, false, false, "")
         d = Durum(surum: d.surum, hazir: d.hazir, asama: "ariyor")
         kalite = tasarruf && pahali ? 3 : 4
         kaliteElle = false
@@ -124,6 +143,39 @@ struct Olcum { var kare = 0; var ms = 0; var mbit = 0.0; var toplamMb = 0; var d
     func cevapla(_ evet: Bool) { if evet { let n = Int(d.nesil); d.asama = "ariyor"; Cekirdek.emir(.cevap, n) } else { bitir() } }
 
     func bitir() { nesil += 1; kapandi = false; d.asama = "bos"; Cekirdek.emir(.bitir) }
+
+    // MARK: kontrol
+
+    func kontrolEt() {
+        kontrolde = true
+        Cekirdek.hemen(.kontrolde, 1)
+        if !d.kontrol, d.istenir, d.istek != "bekliyor" { d.istek = "bekliyor"; Cekirdek.hemen(.kontrolIste) }
+    }
+    func izlemeyeDon() { kontrolde = false; soyle(""); Cekirdek.hemen(.kontrolde, 0) }
+
+    private var bilgiNo = 0
+    func soyle(_ s: String, _ sn: Double = 2.2) {
+        bilgi = s
+        bilgiNo += 1
+        let n = bilgiNo
+        if !s.isEmpty { Task { try? await Task.sleep(nanoseconds: UInt64(sn * 1e9)); if bilgiNo == n { bilgi = "" } } }
+    }
+
+    /// Bilgisayarda secili yaziyi bu telefonun panosuna getirir.
+    func telefonaKopyala() {
+        if !d.pano { return soyle("Ortak pano kapalı. Bilgisayarda CemoDesk'ten açılabilir.", 4) }
+        let n = d.pano_no
+        Cekirdek.hemen(.kopyala)
+        Task { try? await Task.sleep(nanoseconds: 2_500_000_000); if d.pano_no == n, kontrolde { soyle("Bilgisayarda seçili yazı bulunamadı", 3) } }
+    }
+    private func panoGeldi() {
+        let s = String(decoding: Cekirdek.al(cemo_pano()), as: UTF8.self)
+        guard !s.isEmpty, kontrolde else { return }
+        // Yalnizca bu telefonda kalir, baska Apple cihazlarina gitmez.
+        UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: s]], options: [.localOnly: true])
+        soyle("Seçili yazı telefonuna kopyalandı")
+    }
+
     func kaliteSec(_ q: Int) { kaliteElle = true; kalite = q; Cekirdek.emir(.kalite, q) }
     func yaz(_ s: String) { Cekirdek.sira.async { cemo_yaz(s) } }
     private var okundu = false
@@ -164,7 +216,11 @@ struct Olcum { var kare = 0; var ms = 0; var mbit = 0.0; var toplamMb = 0; var d
             if onayli != nesil { onayli = nesil; Cekirdek.emir(.cevap, Int(nesil)) }
             return
         }
+        let (eskiPano, izinli, titre) = (d.pano_no, d.kontrol, d.titre)
         d = y
+        if y.pano_no != eskiPano, y.pano_no > 0 { panoGeldi() }
+        if y.titre != titre, y.titre > 0 { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+        if kontrolde, y.kontrol, !izinli { soyle("Kontrol artık sende") }
         if y.asama == "izliyor", once != "izliyor" { Haber.izin() }
         guard y.asama == "izliyor", once != "izliyor" else { return }
         if y.oda { kime = y.ad; return }
@@ -235,9 +291,15 @@ struct Olcum { var kare = 0; var ms = 0; var mbit = 0.0; var toplamMb = 0; var d
         case "soru": u.d.asama = "soru"; u.d.ad = "Ece (evpc)"; u.arkadaslar.removeAll { $0.ad == "Ece" }
         case "benzer": u.d.asama = "soru"; u.d.ad = "Mert (evpc)"
         case "kapandi": u.kapandi = true
-        case "izle", "kopuk":
-            u.d = Durum(hazir: true, asama: e == "izle" ? "izliyor" : "kopuk", ad: "Mert (evpc)", ekranlar: 2, ses: true,
+        case "izle", "kopuk", "kontrol":
+            u.d = Durum(hazir: true, asama: e == "kopuk" ? "kopuk" : "izliyor", ad: "Mert (evpc)", ekranlar: 2, ses: true,
                         sohbet: [Satir(kim: "Mert (evpc)", yazi: "Görüntü geliyor mu?", ben: false), Satir(kim: "Deniz (iPhone)", yazi: "Evet, çok net", ben: true), Satir(kim: "Mert (evpc)", yazi: "Birazdan başlıyorum", ben: false)])
+            if e == "kontrol" {
+                let alt = o["CEMO_ALT"] ?? ""
+                (u.kontrolde, u.rehber, u.yuzeyDikey, u.yuzeyYatay) = (true, true, alt == "dokun" ? 0 : 1, 0)
+                (u.d.istenir, u.d.yazar, u.d.pano) = (true, true, true)
+                if alt == "istek" || alt == "ret" { u.d.istek = alt == "ret" ? "ret" : "bekliyor" } else { u.d.kontrol = true; u.d.tutulan = alt == "klavye" ? 1 : 0 }
+            }
         default: break
         }
         return true

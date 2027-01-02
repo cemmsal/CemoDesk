@@ -82,14 +82,47 @@ struct Kart<I: View>: View {
     }
 }
 
+private func kisiSayi(_ ad: String) -> Int { ad.utf16.reduce(0) { $0 + Int($1) } }
+private func kisiRenk(_ ad: String) -> Color { let l: [UInt32] = [0xB04A26, 0x0F766E, 0xA23FB8, 0x2F6FB0, 0x8A5A00, 0xB03060]; return Color(hex: l[kisiSayi(ad) % l.count]) }
+private func basHarf(_ ad: String) -> String { ad.prefix(1).uppercased(with: Locale(identifier: "tr")) }
+
+private struct Tepe: Shape {
+    var y: CGFloat
+    var x: CGFloat
+    func path(in k: CGRect) -> Path {
+        func n(_ a: CGFloat, _ b: CGFloat) -> CGPoint { CGPoint(x: k.width * a, y: k.height * b) }
+        var p = Path()
+        p.move(to: n(0, y + 0.12))
+        p.addCurve(to: n(x + 0.15, y), control1: n(x - 0.2, y - 0.1), control2: n(x, y - 0.12))
+        p.addCurve(to: n(1, y + 0.02), control1: n(x + 0.3, y + 0.12), control2: n(0.9, y - 0.06))
+        p.addLine(to: n(1, 1)); p.addLine(to: n(0, 1)); p.closeSubpath()
+        return p
+    }
+}
+
+/// Kisinin kapagi: kendi renginde tepeler ve bas harfi. Gercek ekranin resmi bilerek saklanmaz.
+struct Kapak: View {
+    var ad: String
+    var body: some View {
+        let t = CGFloat(kisiSayi(ad) % 5) / 10
+        ZStack {
+            kisiRenk(ad)
+            LinearGradient(colors: [.white.opacity(0.22), .clear], startPoint: .top, endPoint: .bottom)
+            GeometryReader { g in Circle().fill(.white.opacity(0.16)).frame(width: g.size.width * 0.26).position(x: g.size.width * (0.2 + t * 0.3), y: g.size.height * 0.24) }
+            Tepe(y: 0.66, x: 0.3 + t).fill(.black.opacity(0.12))
+            Tepe(y: 0.82, x: 0.6 - t).fill(.black.opacity(0.16))
+            Text(basHarf(ad)).font(.system(size: 34, weight: .bold)).foregroundStyle(.white)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 struct Harf: View {
     var ad: String
     var boy: CGFloat
-    private static let renkler: [UInt32] = [0xB04A26, 0x0F766E, 0xA23FB8, 0x2F6FB0, 0x8A5A00, 0xB03060]
     var body: some View {
-        let n = ad.utf16.reduce(0) { $0 + Int($1) } % Self.renkler.count
-        Text(ad.prefix(1).uppercased(with: Locale(identifier: "tr"))).font(.system(size: boy * 0.44, weight: .semibold)).foregroundStyle(.white)
-            .frame(width: boy, height: boy).background(Color(hex: Self.renkler[n]), in: Circle()).accessibilityHidden(true)
+        Text(basHarf(ad)).font(.system(size: boy * 0.44, weight: .semibold)).foregroundStyle(.white)
+            .frame(width: boy, height: boy).background(kisiRenk(ad), in: Circle()).accessibilityHidden(true)
     }
 }
 
@@ -104,13 +137,15 @@ struct Alan: ViewModifier {
 
 struct Secim: View {
     var l: [(String, Int)]
+    var simge: [String] = []
     @Binding var deger: Int
     @Environment(\.renk) private var r
     var body: some View {
         HStack(spacing: 4) {
-            ForEach(l, id: \.1) { ad, v in
+            ForEach(Array(l.enumerated()), id: \.element.1) { i, s in
+                let (ad, v) = s
                 Button { deger = v } label: {
-                    Text(ad).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8).foregroundStyle(v == deger ? .white : r.soluk)
+                    HStack(spacing: 7) { if i < simge.count { Image(systemName: simge[i]).accessibilityHidden(true) }; Text(ad) }.font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8).foregroundStyle(v == deger ? .white : r.soluk)
                         .frame(maxWidth: .infinity, minHeight: 44).background(v == deger ? r.mavi : .clear, in: Capsule())
                 }
                 .buttonStyle(Basma()).accessibilityAddTraits(v == deger ? .isSelected : [])
