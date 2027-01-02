@@ -20,6 +20,8 @@ const EXIT: usize = 2;
 
 static QUIT: AtomicBool = AtomicBool::new(false);
 static READY: AtomicBool = AtomicBool::new(false);
+/// Program acikken exe'ye yeniden tiklandi.
+pub static CLICKED: AtomicBool = AtomicBool::new(false);
 static HOME: AtomicIsize = AtomicIsize::new(0);
 /// Pencere en az bir kez gizlendi: ilk seferinde kullaniciya nereye gittigi soylenir.
 pub static HID: AtomicBool = AtomicBool::new(false);
@@ -216,15 +218,16 @@ pub fn surface(quiet: bool) {
     }
 }
 
-/// Ayni kimlikle acik kopya varsa onun penceresini one getirir.
-pub fn wake(key: &str) -> bool {
+/// Ayni kimlikle acik kopya varsa onun penceresini one getirir. `clicked`: kullanici exe'ye tikladi; kendiliginden
+/// yeniden acilan kopya boyle demez, yoksa acik kopya durmadan yonetici izni isterdi.
+pub fn wake(key: &str, clicked: bool) -> bool {
     unsafe {
         let Ok(h) = FindWindowW(CLASS, &title(key)) else { return false };
         let mut pid = 0;
         GetWindowThreadProcessId(h, Some(&mut pid));
         let _ = AllowSetForegroundWindow(pid);
         let mut r = 0;
-        SendMessageTimeoutW(h, WAKE, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 2000, Some(&mut r));
+        SendMessageTimeoutW(h, WAKE, WPARAM(clicked as usize), LPARAM(0), SMTO_ABORTIFHUNG, 2000, Some(&mut r));
         r == 1
     }
 }
@@ -263,6 +266,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         WAKE => {
             if QUIT.load(SeqCst) {
                 return LRESULT(0);
+            }
+            if wp.0 == 1 {
+                CLICKED.store(true, SeqCst);
             }
             return LRESULT(open() as isize);
         }

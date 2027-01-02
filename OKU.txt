@@ -46,7 +46,7 @@ DOSYA GÖNDERME
 - Her dosya karşıdakine ayrı ayrı sorulur. Kabul ederse İndirilenler > CemoDesk klasörüne iner, kendiliğinden açılmaz.
 - Program, betik ve kısayol dosyaları (exe, bat, lnk gibi) adı değiştirilse de alınmaz. Arşivin içinde program varsa uyarı çıkar.
 - Windows inen dosyayı denetler, geçemeyen silinir. Yine de beklemediğin dosyayı alma, tanımadığın dosyayı açma.
-- Tek dosya en fazla 8 GB, sırada en fazla 20 dosya. Klasörü önce zip yap. CemoDesk yönetici olarak açıksa sürükleme çalışmaz, menüyü kullan.
+- Tek dosya en fazla 8 GB, sırada en fazla 20 dosya. Klasörü önce zip yap.
 
 RESİM KOPYALA YAPIŞTIR
 - Ortak pano açıkken yazı gibi resim de kopyalanır: ekran görüntüsünü bir tarafta kopyala, "Resim hazır" yazınca diğerinde yapıştır.
@@ -106,7 +106,7 @@ SESLİ KONUŞMA (odada)
 GÜNCELLEME
 - Yeni sürüm çıkınca ana ekranda "Yeni sürüm hazır" kartı görünür. "Güncelle"ye basmadan hiçbir şey kurulmaz.
 - İnen dosyanın imzası denetlenir, uymayan dosya kurulmaz. Yeni sürüm açılamazsa eskisi yerinde kalır.
-- Bağlantı ya da oda sürerken güncellenmez. CemoDesk yönetici olarak açıksa önce normal açılması istenir.
+- Bağlantı ya da oda sürerken güncellenmez.
 - Elle bakmak için: Ayarlar'ın sağ üstündeki güncelleme simgesi. Bunun için GitHub'a bağlanılır, kişisel bilgin gönderilmez.
 - Güncellemeden sonra klasörde bir süre "CemoDesk.cemodesk-onceki.exe" durur, sonraki açılışta kendiliğinden silinir.
 
@@ -182,7 +182,15 @@ ONAYSIZ BAĞLANMA ŞİFRELERİ (isteğe bağlı)
 - Arkadaşın sana verdiği şifreyi değiştirdiyse, onun yanındaki ayar simgesinden "Sana şifre verdiyse buraya bas" ile yenisini yaz.
 
 FARE VE KLAVYE BİR PENCEREDE ÇALIŞMIYORSA
-- O pencere yönetici olarak açılmıştır. Paylaşan kişi CemoDesk'te Ayarlar > "Yönetici olarak yeniden aç"a bassın.
+- O pencere yönetici olarak açılmıştır, paylaşan kişinin CemoDesk'i ise normal açıktır. Ana ekrandaki ya da Ayarlar'daki yönetici düğmesine bassın.
+
+YÖNETİCİ OLARAK AÇILMA
+- CemoDesk açılırken yönetici izni ister, Windows sorarsa "Evet" de. Böylece yönetici olarak açılmış oyun ve programlar da uzaktan kullanılır.
+- "Hayır" dersen normal açılır. Yönetici pencereleri dışında her şey yine çalışır.
+- Windows ile kendiliğinden başlarken, Windows izin soruyorsa normal başlar: sen başında değilken soru ekranda beklemesin.
+- Yönetici olarak açıkken kontrol izni verdiğin kişi yönetici pencerelerini de kullanabilir. Yalnızca güvendiğine izin ver.
+- İstemiyorsan Ayarlar > "Yönetici olarak açılsın"ı kapat.
+- Windows hesabın yönetici değilse izin istenmez, CemoDesk normal açılır.
 
 Windows "bilinmeyen yayıncı" uyarısı verebilir, çünkü program imzasız.
 Dosyayı tanıdığın birinden almadıysan açma.

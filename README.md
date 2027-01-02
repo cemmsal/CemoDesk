@@ -101,7 +101,7 @@ Program ücretli bir imza sertifikasıyla imzalanmadığı için Windows ilk aç
 - Ekranını yalnızca Windows bilgisayar paylaşabilir. Windows 10'da geliştirildi ve denendi.
 - 0.11 ve daha eski sürümlerle bağlanamaz. Sesli konuşma, kontrol isteme ve odada kayıt için iki tarafta da 0.14, kamera için 0.15, telefonun 5 dakika beklenmesi için ekranını gösterende 0.15.1, telefondan yazı yazmak için 0.16.2, arkadaki sekmenin hiç görüntü göndermemesi için karşıda 1.0, odada el kaldırma ve tepki için herkeste 1.0 gerekir.
 - Kamera ve sesli konuşma yalnızca odada var, bire bir bağlantıda yok.
-- Yönetici olarak açılmış programları kontrol etmek için CemoDesk'in de yönetici olarak açılması gerekir.
+- CemoDesk açılırken yönetici izni ister; yönetici olarak açılmış programlar ancak böyle kontrol edilebilir. "Hayır" denirse normal açılır, istenirse Ayarlar'dan kapatılır.
 - Bazı oyunlar uzaktan gelen fare ve klavyeyi kabul etmez.
 
 Ayrıntılı kullanım: [OKU.txt](OKU.txt)

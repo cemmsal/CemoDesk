@@ -184,8 +184,12 @@ pub fn known(id: &windows::core::GUID) -> PathBuf {
     }
 }
 
-/// Tarayicida acar.
+/// Tarayicida ya da Gezgin'de acar. Acilan program yonetici yetkisi almaz.
 pub fn open(p: &Path) {
+    if crate::sys::elevated() {
+        crate::sys::open_as_user(p);
+        return;
+    }
     use windows::{Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL}, core::{HSTRING, w}};
     unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(p.as_os_str()), None, None, SW_SHOWNORMAL) };
 }

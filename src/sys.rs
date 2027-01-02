@@ -6,9 +6,8 @@ use windows::{
         Foundation::*,
         Security::{Cryptography::*, *},
         System::Threading::*,
-        UI::{Shell::ShellExecuteW, WindowsAndMessaging::*},
+        UI::WindowsAndMessaging::*,
     },
-    core::{HSTRING, w},
 };
 
 fn token_elevated(p: HANDLE) -> windows::core::Result<bool> {
@@ -66,24 +65,13 @@ pub fn elevated() -> bool {
     *E.get_or_init(|| token_elevated(unsafe { GetCurrentProcess() }).unwrap_or(false))
 }
 
-/// Yonetici olarak acildi ama ayni kullanicinin bir de normal yetkisi var. UAC kapaliysa boyle bir ayrim yoktur.
-pub fn raised() -> bool {
-    unsafe {
-        let mut t = HANDLE::default();
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut t).is_err() {
-            return elevated();
-        }
-        let (mut e, mut n) = (TOKEN_ELEVATION_TYPE::default(), 0);
-        let r = GetTokenInformation(t, TokenElevationType, Some((&raw mut e).cast()), size_of::<TOKEN_ELEVATION_TYPE>() as u32, &mut n);
-        let _ = CloseHandle(t);
-        if r.is_ok() { e == TokenElevationTypeFull } else { elevated() }
-    }
-}
-
-/// Normal yetkiyle yeniden acar (Gezgin uzerinden). true: bu kopya kapanmali.
-pub fn restart_as_user() -> bool {
-    let (Ok(exe), Some(win)) = (std::env::current_exe(), std::env::var_os("WINDIR")) else { return false };
-    std::process::Command::new(std::path::Path::new(&win).join("explorer.exe")).arg(exe).spawn().is_ok()
+/// Dosyayi, klasoru ya da programi Gezgin'e actirir: yonetici olarak acikken bile normal yetkiyle acilir.
+pub fn open_as_user(p: &std::path::Path) -> bool {
+    use std::os::windows::process::CommandExt;
+    use windows::Win32::System::SystemInformation::GetWindowsDirectoryW;
+    let mut b = [0u16; 260];
+    let n = unsafe { GetWindowsDirectoryW(Some(&mut b)) } as usize;
+    n != 0 && n < b.len() && std::process::Command::new(std::path::Path::new(&String::from_utf16_lossy(&b[..n])).join("explorer.exe")).raw_arg(format!("\"{}\"", p.display())).spawn().is_ok()
 }
 
 /// UAC izin penceresi ya da kilit ekrani: Windows'un ayri, korumali masaustu.
@@ -141,7 +129,7 @@ pub fn task_manager() {
         // Oyunun ya da baska pencerenin arkasinda acilmasin.
         for _ in 0..40 {
             std::thread::sleep(Duration::from_millis(100));
-            let Ok(h) = FindWindowW(w!("TaskManagerWindow"), None) else { continue };
+            let Ok(h) = FindWindowW(windows::core::w!("TaskManagerWindow"), None) else { continue };
             if !IsWindowVisible(h).as_bool() {
                 continue;
             }
@@ -188,13 +176,6 @@ pub fn own_front() -> bool {
         GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid));
         pid == GetCurrentProcessId()
     }
-}
-
-/// Windows'un izin penceresini acar. true: yeni kopya basladi, bu kopya kapanmali.
-pub fn restart_as_admin() -> bool {
-    let Ok(exe) = std::env::current_exe() else { return false };
-    let r = unsafe { ShellExecuteW(None, w!("runas"), &HSTRING::from(exe.as_os_str()), w!("--bekle"), None, SW_SHOWNORMAL) };
-    r.0 as isize > 32
 }
 
 const TAG: &str = "dpapi:";

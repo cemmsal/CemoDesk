@@ -1,5 +1,6 @@
 //! GitHub'daki yeni surumu bulur; kullanici isterse indirir, dogrular, dener ve yerine koyar.
-//! Kendiliginden hicbir sey kurulmaz. Dogrulanmamis dosya hicbir zaman calistirilmaz.
+//! Kendiliginden hicbir sey kurulmaz. Dogrulanmamis dosya hicbir zaman calistirilmaz. Yonetici olarak acikken de boyledir:
+//! dogrulanan dosya calisana kadar kilitli tutulur, normal yetkili bir program yerine baskasini koyamaz.
 use crate::release::{self, Info};
 use anyhow::{Context, Result, bail, ensure};
 use iroh::PublicKey;
@@ -248,11 +249,21 @@ impl Ready {
         const GENERIC_READ_DELETE: u32 = 0x8000_0000 | 0x0001_0000;
         const SHARE_READ: u32 = 1;
         let mut f = again(|| OpenOptions::new().access_mode(GENERIC_READ_DELETE).share_mode(SHARE_READ).open(&new)).context("Yeni sürüm açılamadı. Antivirüsün engellemiş olabilir.")?;
+        // Klasor yolunda baglanti (junction) varsa baska yere cevrilebilirdi: bundan sonra dosyanin gercek yolu kullanilir.
+        // Dosya acik oldukca o yoldaki hicbir klasor degistirilemez.
+        let (mut exe, mut new) = (exe.to_path_buf(), new);
+        if let Some(p) = real_path(&f) {
+            (exe, new) = (p.with_file_name(exe.file_name().unwrap_or_default()), p);
+        } else if crate::sys::elevated() {
+            drop(f);
+            let _ = fs::remove_file(&new);
+            bail!("CemoDesk bu klasörde güvenle güncellenemiyor. CemoDesk.exe'yi masaüstüne taşıyıp yeniden dene.");
+        }
         // Yazma ile kilitleme arasinda degistirilmis olabilir: calisacak olan diskteki dosyadir, o dogrulanir.
         let mut b = Vec::with_capacity(bytes.len());
         f.rewind()?;
         (&mut f).take(want.size + 1).read_to_end(&mut b)?;
-        let r = Self { exe: exe.into(), new, held: Some(f) };
+        let r = Self { exe, new, held: Some(f) };
         ensure!(want.fits(&b), "Diskteki dosya imzalı sürümle aynı değil, kurulmadı.");
         try_out(&r.new)?;
         Ok(r)
@@ -295,6 +306,16 @@ impl Ready {
         self.held = None;
         Ok(())
     }
+}
+
+/// Baglantilari cozulmus yol. Ag klasorunde ve cok uzun yolda yoktur: yonetici olarak orada guncellenmez.
+fn real_path(f: &File) -> Option<PathBuf> {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::{Foundation::HANDLE, Storage::FileSystem::{FILE_NAME_NORMALIZED, GetFinalPathNameByHandleW}};
+    let mut b = [0u16; 512];
+    let n = unsafe { GetFinalPathNameByHandleW(HANDLE(f.as_raw_handle()), &mut b, FILE_NAME_NORMALIZED) } as usize;
+    let s = String::from_utf16(b.get(..n).filter(|b| !b.is_empty())?).ok()?;
+    s.strip_prefix(r"\\?\").filter(|p| p.as_bytes().get(1) == Some(&b':') && p.encode_utf16().count() < 250).map(PathBuf::from)
 }
 
 /// Antivirus yeni dosyayi kisa sure tutabilir.
@@ -383,6 +404,35 @@ mod tests {
         Ready::put(&exe, b"yeni", &i, ok).unwrap().swap(|p| { assert_eq!(p, exe); Ok(()) }).unwrap();
         assert_eq!((read().as_str(), names(&d)), ("yeni", vec!["Benim Cemo.cemodesk-onceki.exe".to_string(), "Benim Cemo.exe".into()]));
         drop(run);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    /// Dogrulamadan sonra klasor yolu baska yere cevrilse de calisan, dogrulanan dosyadir.
+    #[test]
+    fn redirected_folder_changes_nothing() {
+        let d = place("yonlendir");
+        let (real, bad, way) = (d.join("gercek"), d.join("sahte"), d.join("yol"));
+        for x in [&real, &bad] {
+            fs::create_dir(x).unwrap();
+            fs::write(x.join("Benim Cemo.exe"), "eski").unwrap();
+        }
+        let link = |to: &Path| {
+            let _ = fs::remove_dir(&way);
+            assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&way).arg(to).stdout(std::process::Stdio::null()).status().unwrap().success());
+        };
+        link(&real);
+        let i = Info::of("9.0.0", "", b"yeni");
+        let r = Ready::put(&way.join("Benim Cemo.exe"), b"yeni", &i, |p| {
+            link(&bad);
+            fs::write(bad.join(p.file_name().unwrap()), "virus").unwrap();
+            assert_eq!(fs::read_to_string(p).unwrap(), "yeni");
+            Ok(())
+        }).unwrap();
+        assert!(fs::rename(&real, d.join("x")).is_err(), "acik dosyanin klasoru tasinabildi");
+        r.swap(|p| { assert_eq!(fs::read_to_string(p)?, "yeni"); Ok(()) }).unwrap();
+        assert_eq!(fs::read_to_string(real.join("Benim Cemo.exe")).unwrap(), "yeni");
+        assert_eq!(fs::read_to_string(bad.join("Benim Cemo.exe")).unwrap(), "eski");
+        fs::remove_dir(&way).unwrap();
         fs::remove_dir_all(d).unwrap();
     }
 

@@ -25,6 +25,7 @@ mod net;
 mod notice;
 mod perm;
 mod proto;
+mod raise;
 mod rate;
 mod release;
 mod room;
@@ -121,6 +122,9 @@ struct Config {
     contacts: Vec<Contact>,
     #[serde(default)]
     unattended: Option<String>,
+    /// Acilinca yonetici izni istenmesin.
+    #[serde(default)]
+    plain: bool,
     #[serde(default)]
     show_prompts: bool,
     /// Mesaj gelince ses calmasin.
@@ -274,6 +278,38 @@ static OLD_PROC: AtomicIsize = AtomicIsize::new(0);
 type Remote = (tokio::sync::mpsc::UnboundedSender<ToHost>, Arc<clip::Clip>, bool);
 static KEY_TX: Mutex<Option<Remote>> = Mutex::new(None);
 
+/// Yonetici olarak acikken Windows, Gezgin'den suruklenen dosyayi egui'nin yontemiyle (OLE) vermez; eski ileti yoluyla gelir.
+static DROPPED: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
+
+fn take_drops(h: HWND) {
+    use windows::Win32::UI::{Shell::DragAcceptFiles, WindowsAndMessaging::{ChangeWindowMessageFilterEx, MSGFLT_ALLOW, WM_COPYDATA, WM_DROPFILES}};
+    const WM_COPYGLOBALDATA: u32 = 0x49;
+    unsafe {
+        DragAcceptFiles(h, true);
+        for m in [WM_DROPFILES, WM_COPYDATA, WM_COPYGLOBALDATA] {
+            let _ = ChangeWindowMessageFilterEx(h, m, MSGFLT_ALLOW, None);
+        }
+    }
+}
+
+/// Yalnizca yollar alinir; hazirlanan dosyalar yine kullanici "Gönder" deyince gider.
+fn dropped(h: windows::Win32::UI::Shell::HDROP) {
+    use windows::Win32::UI::Shell::{DragFinish, DragQueryFileW};
+    use std::os::windows::ffi::OsStringExt;
+    unsafe {
+        let n = DragQueryFileW(h, u32::MAX, None).min(4 * bulk::MAX_AT_ONCE as u32);
+        let list = (0..n).filter_map(|i| {
+            let mut b = vec![0u16; DragQueryFileW(h, i, None) as usize + 1];
+            let l = DragQueryFileW(h, i, Some(&mut b)) as usize;
+            (l > 0).then(|| std::path::PathBuf::from(std::ffi::OsString::from_wide(&b[..l])))
+        }).collect::<Vec<_>>();
+        DragFinish(h);
+        let mut d = DROPPED.lock().unwrap_or_else(|e| e.into_inner());
+        d.extend(list);
+        d.truncate(4 * bulk::MAX_AT_ONCE);
+    }
+}
+
 /// Uzak ekran onde ve kontrol bizde mi?
 pub fn keys_on() -> bool {
     KEYS_ON.load(SeqCst)
@@ -329,6 +365,11 @@ pub fn test_remote(tx: Option<tokio::sync::mpsc::UnboundedSender<ToHost>>) {
 
 unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if tray::main_message(h, msg) {
+        return LRESULT(0);
+    }
+    if msg == WM_DROPFILES {
+        dropped(windows::Win32::UI::Shell::HDROP(wp.0 as *mut _));
+        unsafe { let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(h), None, false); }
         return LRESULT(0);
     }
     if KEYS_ON.load(SeqCst) {
@@ -482,6 +523,8 @@ struct App {
     upd: Arc<update::Update>,
     /// Bu acilis bir guncellemenin sonu.
     fresh: bool,
+    /// "Yönetici olarak açık değil" karti kapatildi.
+    plain_ok: bool,
     picker: Option<Picker>,
     /// Ondeki sekme, arkadakiler (soldan saga) ve ondekinin sirasi.
     t: Tab,
@@ -871,6 +914,9 @@ impl App {
                 keys::WINDOW.store(h.0 as isize, SeqCst);
                 OLD_PROC.store(GetWindowLongPtrW(h, GWLP_WNDPROC), SeqCst);
                 SetWindowLongPtrW(h, GWLP_WNDPROC, wndproc as *const () as isize);
+                if sys::elevated() {
+                    take_drops(h);
+                }
             }
         }
         look::setup(&cc.egui_ctx);
@@ -982,7 +1028,7 @@ impl App {
         if std::env::args().any(|a| a == boot::HIDDEN) {
             tray::start_hidden();
         }
-        Ok(Self { draft: None, chosen: Default::default(), choosing: Default::default(), boot: boot::on(), mic_list: Default::default(), cam_list: Default::default(), cam_try: None, mics: (cfg!(feature = "onizleme") && std::env::var("CEMOTEX_DEMO").as_deref() == Ok("mikrofon")).then(App::look_for_mics), upd, fresh: std::env::args().any(|a| a == "--guncellendi"), picker: None, t, rest: vec![], at: 0, facing, gone: None, told: vec![], turned: 0, sh, rt, ep, cfg, find: std::env::var("CEMOTEX_ARA").ok().filter(|_| cfg!(feature = "onizleme")).unwrap_or_default(), typing: None, theirs: None, peek: false, rename: std::env::var("CEMOTEX_YENIAD").ok().filter(|_| cfg!(feature = "onizleme")), keep: None, settings: cfg!(feature = "onizleme") && std::env::var("CEMOTEX_DEMO").as_deref() == Ok("ayar"), note: None, painted: None, foreign: None, repaint_title: None, host_chat: ChatBox { open: cfg!(feature = "onizleme") && std::env::var("CEMOTEX_SOHBETSIZ").is_err(), ..Default::default() }, history: cfg!(feature = "onizleme") && std::env::var("CEMOTEX_DEMO").as_deref() == Ok("gecmis"), veiled: false, edit: demo_edit, confirm_delete: false, copied: None, logo: look::logo_texture(&cc.egui_ctx), full: false, far_keys: true, grab: None })
+        Ok(Self { draft: None, chosen: Default::default(), choosing: Default::default(), boot: boot::on(), mic_list: Default::default(), cam_list: Default::default(), cam_try: None, mics: (cfg!(feature = "onizleme") && std::env::var("CEMOTEX_DEMO").as_deref() == Ok("mikrofon")).then(App::look_for_mics), upd, fresh: std::env::args().any(|a| a == "--guncellendi"), plain_ok: false, picker: None, t, rest: vec![], at: 0, facing, gone: None, told: vec![], turned: 0, sh, rt, ep, cfg, find: std::env::var("CEMOTEX_ARA").ok().filter(|_| cfg!(feature = "onizleme")).unwrap_or_default(), typing: None, theirs: None, peek: false, rename: std::env::var("CEMOTEX_YENIAD").ok().filter(|_| cfg!(feature = "onizleme")), keep: None, settings: cfg!(feature = "onizleme") && std::env::var("CEMOTEX_DEMO").as_deref() == Ok("ayar"), note: None, painted: None, foreign: None, repaint_title: None, host_chat: ChatBox { open: cfg!(feature = "onizleme") && std::env::var("CEMOTEX_SOHBETSIZ").is_err(), ..Default::default() }, history: cfg!(feature = "onizleme") && std::env::var("CEMOTEX_DEMO").as_deref() == Ok("gecmis"), veiled: false, edit: demo_edit, confirm_delete: false, copied: None, logo: look::logo_texture(&cc.egui_ctx), full: false, far_keys: true, grab: None })
     }
 
     fn connect(&mut self, target: net::Target, password: String) {
@@ -1138,6 +1184,7 @@ impl App {
             ui.add_space(6.0);
         }
         self.update_card(ui);
+        self.admin_card(ui);
         // Iki ana is yan yana; dar pencerede kartlar alt alta.
         if ui.available_width() > 700.0 {
             ui.columns(2, |c| {
@@ -2485,19 +2532,13 @@ impl App {
                         if look::dock(ui, ikon::CLOSE, false, true, "Sonra hatırlat").clicked() {
                             self.upd.hidden.store(true, SeqCst);
                         }
-                        let (busy, raised) = (Self::busy(&self.sh), sys::raised());
-                        let label = if raised { "Güncellemek için yeniden aç" } else if why.is_some() { "Yeniden dene" } else { "Güncelle" };
+                        let busy = Self::busy(&self.sh);
+                        let label = if why.is_some() { "Yeniden dene" } else { "Güncelle" };
                         let r = ui.add_enabled_ui(!busy, |ui| look::btn(ui, Kind::Main, "", label)).inner
                             .on_disabled_hover_text("Bağlantı ya da oda sürerken güncellenmez.")
-                            .on_hover_text(if raised { "CemoDesk şu an yönetici olarak açık. Güvenlik için güncelleme normal açılışta yapılır." } else { "İndirir, imzasını doğrular ve CemoDesk'i yeniden açar. Ayarların ve arkadaşların kalır." });
+                            .on_hover_text("İndirir, imzasını doğrular ve CemoDesk'i yeniden açar. Ayarların ve arkadaşların kalır.");
                         if r.clicked() {
-                            if raised {
-                                if sys::restart_as_user() {
-                                    quit(ui.ctx());
-                                }
-                            } else {
-                                self.install(i.clone());
-                            }
+                            self.install(i.clone());
                         }
                     }
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui.vertical(|ui| {
@@ -2520,6 +2561,59 @@ impl App {
             });
         });
         ui.add_space(6.0);
+    }
+
+    /// Normal acildi: "Hayır" denmis ya da Windows ile baslamis.
+    fn admin_card(&mut self, ui: &mut egui::Ui) {
+        let demo = cfg!(feature = "onizleme");
+        if self.plain_ok || self.cfg.plain || !raise::able() || demo && std::env::var("CEMOTEX_NORMAL").is_err() || self.updating() {
+            return;
+        }
+        const TITLE: &str = "Yönetici olarak açık değil";
+        const WHY: &str = "Yönetici olarak açılmış oyun ve programlarda arkadaşın fareni ve klavyeni kullanamaz.";
+        let busy = Self::busy(&self.sh);
+        let (mut close, mut open) = (false, false);
+        let mut go = |ui: &mut egui::Ui, kind: Kind, wide: f32| {
+            let r = ui.add_enabled_ui(!busy, |ui| {
+                ui.set_min_width(wide);
+                look::btn(ui, kind, "", "Yönetici olarak aç")
+            }).inner;
+            open = r.on_disabled_hover_text("Bağlantı ya da oda sürerken yeniden açılmaz.").clicked();
+        };
+        look::card(ui, 0.0, |ui| {
+            let narrow = ui.available_width() < 560.0;
+            ui.horizontal(|ui| {
+                ui.label(look::ico(ikon::ADMIN_PANEL_SETTINGS, 26.0).color(look::ICON()));
+                ui.add_space(4.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    close = look::dock(ui, ikon::CLOSE, false, true, "Böyle kalsın").clicked();
+                    if !narrow {
+                        go(ui, Kind::Main, 0.0);
+                    }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.label(look::strong(TITLE, 15.5));
+                        if !narrow {
+                            ui.add(egui::Label::new(look::dim(WHY)).wrap());
+                        }
+                    }));
+                });
+            });
+            if narrow {
+                ui.add(egui::Label::new(look::dim(WHY)).wrap());
+                ui.add_space(4.0);
+                go(ui, Kind::Main, 0.0);
+            }
+        });
+        self.plain_ok = close;
+        if open && raise::go("") {
+            quit(ui.ctx());
+        }
+        ui.add_space(6.0);
+    }
+
+    fn updating(&self) -> bool {
+        matches!(self.upd.state(), update::State::Loading(..) | update::State::Restart)
     }
 
     fn look_for_mics() -> (Arc<Mutex<audio::Devices>>, Instant, Option<voice::Probe>) {
@@ -3283,6 +3377,13 @@ impl App {
                     }
                     self.boot = boot::on();
                 }
+                if raise::offered() {
+                    let mut on = !self.cfg.plain;
+                    if ui.add(look::toggle(&mut on, "Yönetici olarak açılsın")).on_hover_text("Yönetici olarak açılmış oyun ve programlarda arkadaşın ancak böyle fareni ve klavyeni kullanabilir.\nWindows açılışta izin sorarsa \"Evet\" de. \"Hayır\" dersen CemoDesk normal açılır.\nWindows ile kendiliğinden başlarken izin sorulması gerekiyorsa normal başlar.").changed() {
+                        self.cfg.plain = !on;
+                        self.save();
+                    }
+                }
                 if ui.add(look::toggle(&mut self.cfg.near, "Arkadaşlarımla çevrimiçi görünelim")).on_hover_text("İkinizde de açıksa ve birbirinizin listesindeyseniz adının yanında yeşil nokta çıkar.\nYalnızca CemoDesk'in açık olduğu görünür, IP adresin gitmez. Kapalıyken sen de onları göremezsin.").changed() {
                     self.sh.near.set(self.cfg.near);
                     self.save();
@@ -3306,7 +3407,7 @@ impl App {
                 ui.label(look::dim("Tek bir arkadaşına ayrı şifre vermek için listede yanındaki ayar simgesine bas."));
                 ui.add_space(4.0);
                 if sys::elevated() {
-                    ui.label(look::dim("Yönetici olarak açık: yönetici pencereleri de kontrol edilebilir."));
+                    ui.label(look::dim("Yönetici olarak açık: kontrol izni verdiğin kişi yönetici pencerelerini de kullanabilir."));
                     let may = !guest || self.cfg.show_prompts;
                     if ui.add_enabled(may, look::toggle(&mut self.cfg.show_prompts, "Windows izin pencerelerini de göster"))
                         .on_hover_text("Bağlantı süresince izin penceresi karanlık ekran yerine masaüstünde çıkar, görüntü donmaz.\nBu sırada Windows'un bir koruması azalır, bağlantı bitince eski hâline döner.\nSonraki bağlantıda geçerli olur.")
@@ -3314,11 +3415,14 @@ impl App {
                         self.sh.lock().show_prompts = self.cfg.show_prompts;
                         self.save();
                     }
-                } else {
-                    if ui.button((look::ico(ikon::ADMIN_PANEL_SETTINGS, 18.0), "Yönetici olarak yeniden aç")).clicked() && sys::restart_as_admin() {
+                } else if raise::able() {
+                    let free = !Self::busy(&self.sh) && !self.updating();
+                    if ui.add_enabled(free, egui::Button::new((look::ico(ikon::ADMIN_PANEL_SETTINGS, 18.0), "Yönetici olarak yeniden aç"))).on_disabled_hover_text("Bağlantı, oda ya da güncelleme sürerken yeniden açılmaz.").clicked() && raise::go("") {
                         quit(ui.ctx());
                     }
                     ui.label(look::dim("Arkadaşın oyunda ya da bir programda fareyi kullanamıyorsa buna bas."));
+                } else {
+                    ui.label(look::dim("Bu Windows hesabı yönetici değil: yönetici olarak açılmış programlar uzaktan kullanılamaz."));
                 }
                 ui.add_space(4.0);
                 if ui.button((look::ico(ikon::HEADSET_MIC, 18.0), "Ses ve mikrofon")).clicked() {
@@ -3534,7 +3638,8 @@ impl App {
             self.prepare(c.0, c.1, ui.ctx());
         }
         let now = view.clone().or_else(|| host.clone()).filter(|d| d.able);
-        let (over, dropped) = ui.input(|i| (!i.raw.hovered_files.is_empty(), i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect::<Vec<_>>()));
+        let (over, mut dropped) = ui.input(|i| (!i.raw.hovered_files.is_empty(), i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect::<Vec<_>>()));
+        dropped.append(&mut DROPPED.lock().unwrap_or_else(|e| e.into_inner()));
         if let Some(d) = &now {
             if !dropped.is_empty() {
                 self.prepare(d.clone(), dropped, ui.ctx());
@@ -4823,6 +4928,10 @@ fn drawn(gl: &eframe::glow::Context) {
 impl eframe::App for App {
     /// Pencere kucultulmusken de calisir.
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        // Normal acik kalmisti (or. Windows ile baslamis), kullanici exe'ye tikladi: simdi PC'nin basinda, izin sorulabilir.
+        if tray::CLICKED.swap(false, SeqCst) && !self.plain_ok && !self.updating() && !Self::busy(&self.sh) && raise::again(self.cfg.plain) {
+            quit(ctx);
+        }
         #[cfg(feature = "onizleme")]
         if let Ok(n) = std::env::var("CEMOTEX_KIM") {
             let mut s = self.t.sh.lock();
@@ -5067,20 +5176,53 @@ impl Drop for App {
     }
 }
 
+/// Yonetici olarak ya da Gezgin'den acilan kopyaya ortam degiskenleri gecmez: deneme ayarlari exe'nin yanindaki dosyadan okunur.
+#[cfg(feature = "onizleme")]
+fn trial_settings() {
+    let Some(t) = std::env::current_exe().ok().and_then(|e| std::fs::read_to_string(e.with_file_name("onizleme.env")).ok()) else { return };
+    for (k, v) in t.lines().filter_map(|l| l.split_once('=')) {
+        unsafe { std::env::set_var(k.trim(), v.trim()); }
+    }
+    let Ok(log) = std::env::var("CEMOTEX_ACILIS") else { return };
+    let say = move |what: String| {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&log) {
+            let _ = writeln!(f, "{} {what}", std::process::id());
+        }
+    };
+    say(format!("acildi yonetici={} {}", sys::elevated(), std::env::args().skip(1).collect::<Vec<_>>().join(" ")));
+    // Yonetici kopya disaridan kapatilamaz, kendisi kapanir.
+    std::thread::spawn(move || {
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(30) {
+            std::thread::sleep(Duration::from_secs(4));
+            say(format!("calisiyor {} sn", t.elapsed().as_secs()));
+        }
+        tray::remove();
+        std::process::exit(0);
+    });
+}
+
 fn main() {
     sys::harden();
     // Guncelleyici yeni exe'yi once boyle dener: acilabiliyor mu? Hicbir seye dokunmadan cikar.
     if std::env::args().nth(1).as_deref() == Some("--dene") {
         std::process::exit(update::ALIVE);
     }
+    #[cfg(feature = "onizleme")]
+    trial_settings();
+    if !raise::same_user(std::env::args()) {
+        std::process::exit(raise::STRANGER);
+    }
     let (cfg, key) = match Config::load() {
         Ok(c) => c,
         Err(e) => return message(&format!("Ayarlar okunamadı: {e:#}\n{}", config_path().display())),
     };
+    raise::took_over();
     // Ayni kimlikle iki kopya acilirsa baglantilar karisir. Ad eski kaldi: Cemotex 0.9 ile de ayni anda acilmasin.
     let one = HSTRING::from(format!("Cemotex-{}", key.public().to_z32()));
     // Yeniden acilis: eski kopyanin kapanmasini bekle. Gezgin'den acilan kopyaya secenek verilemez, o da biraz bekler.
-    let until = Instant::now() + Duration::from_secs(if std::env::args().any(|a| a == "--bekle") { 15 } else { 3 });
+    let until = Instant::now() + Duration::from_secs(if std::env::args().any(|a| a == "--bekle") { 30 } else { 3 });
     let id = key.public().to_z32();
     // Windows ile acilista zaten calisan kopya varsa penceresine dokunulmaz.
     let boot = std::env::args().any(|a| a == boot::HIDDEN);
@@ -5088,7 +5230,11 @@ fn main() {
         return;
     }
     // Zaten aciksa (arka planda da olabilir) onun penceresi one gelir.
-    if !std::env::args().any(|a| a == "--bekle") && tray::wake(&id) {
+    let again = std::env::args().any(|a| a == "--bekle");
+    if !again && !boot && tray::wake(&id, true) {
+        return;
+    }
+    if raise::now(cfg.plain, boot) {
         return;
     }
     let _one = loop {
@@ -5107,7 +5253,7 @@ fn main() {
     };
     let taken = _one.is_none();
     if taken {
-        if tray::wake(&id) {
+        if tray::wake(&id, !again && !boot) {
             return;
         }
         return message("CemoDesk zaten açık.");
@@ -5135,6 +5281,9 @@ fn main() {
     }
     if boot {
         opt.viewport = opt.viewport.clone().with_active(false);
+    }
+    if sys::elevated() {
+        opt.viewport = opt.viewport.clone().with_drag_and_drop(false); // bkz. take_drops
     }
     opt.event_loop_builder = Some(Box::new(|b| {
         use winit::platform::windows::EventLoopBuilderExtWindows;
