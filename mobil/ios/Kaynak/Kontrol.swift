@@ -139,6 +139,9 @@ final class TusAlani: UIView, UIKeyInput {
         // Yalnizca pencerenin altina yaslanan klavye sayilir; yuzen klavyenin altinda yer vardir.
         let y = w.convert(f, from: w.screen.coordinateSpace), o = w.bounds.intersection(y)
         ortulen(o.isNull || y.maxY < w.bounds.maxY - 1 ? 0 : o.height)
+        #if DEBUG
+        NSLog("CEMO klavye %@ %@ pencere %@", n.name.rawValue, NSCoder.string(for: f), NSCoder.string(for: w.bounds))
+        #endif
     }
     var kapandi: () -> Void = {}
     var hasText: Bool { true }

@@ -32,4 +32,4 @@ for a in yok klavye tuslar eylem istek; do BEKLE=6 cek 22-yatay-kontrol-$a $E=ko
 # Gercek cekirdek: uygulama ornek olmadan acilinca cokmemeli ve aga baglanmali.
 BEKLE=12 cek 15-gercek SIMCTL_CHILD_X=1
 xcrun simctl spawn "$D" launchctl list | grep -q com.cemodesk.mobil && echo "gercek acilis ayakta"
-xcrun simctl spawn "$D" log show --last 5m --style compact --predicate 'eventMessage CONTAINS "CEMO "' | grep CEMO | tail -12
+xcrun simctl spawn "$D" log show --last 5m --style compact --predicate 'eventMessage CONTAINS "CEMO "' | grep CEMO | tail -24

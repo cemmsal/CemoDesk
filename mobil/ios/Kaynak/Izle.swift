@@ -152,7 +152,9 @@ struct Izle: View {
             if ProcessInfo.processInfo.environment["CEMO_YATAY"] != nil { Temsilci.yon(.landscape) }
             if ProcessInfo.processInfo.environment["CEMO_PANEL"] != nil { panel = true }
             switch ProcessInfo.processInfo.environment["CEMO_ALT"] {
-            case "klavye": ku.alt = .klavye
+            case "klavye":
+                // Gercekte oldugu gibi: once telefon cevrilir, sonra klavye acilir.
+                DispatchQueue.main.asyncAfter(deadline: .now() + (ProcessInfo.processInfo.environment["CEMO_YATAY"] != nil ? 2 : 0)) { ku.alt = .klavye }
             case "tuslar": ku.alt = .tuslar
             case "eylem": ku.eylem = true
             case "yapistir": ku.yazi = "toplantı saat 15.00'te\nsalon 2"
