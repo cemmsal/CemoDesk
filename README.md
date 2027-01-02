@@ -28,15 +28,17 @@ Bir kez bağlandığın kişi arkadaş listene eklenir, sonra numara gerekmez.
 | | |
 |---|---|
 | **Uzak kontrol** | Fare, klavye, ortak pano (yazı ve resim), ses, birden fazla ekran |
+| **Sekmeler** | Aynı anda birkaç arkadaşına bağlan, ilk bağlantın kopmasın. Arkadaki sekme görüntü almaz, interneti ve işlemciyi yormaz |
 | **Ses cihazı seçimi** | Sesi kulaklıktan, hoparlörden ya da monitörden duy. Diğer programların sesi değişmez |
 | **Dosya gönderme** | Sürükle bırak. Her dosya ayrı sorulur, program dosyaları alınmaz, inen dosya kendiliğinden açılmaz |
 | **Çevrimiçi noktası** | İkiniz de açtıysanız arkadaşının bilgisayarı açık mı görürsün. Kapalı gelir |
 | **Windows ile başlama** | İstersen bilgisayar açılınca saatin yanında bekler |
 | **Sadece izle** | Yayın gibi, 1080p ve 60 kareye kadar |
 | **Oda** | En fazla 10 kişi ekranını izler. Süresini ve girenleri sen belirlersin, oda kapanınca silinir |
+| **El kaldırma ve tepki** | Odada söz istemek için el kaldırırsın, kısa tepkiler verirsin. Kişiler, sohbet ve düğmeler görüntüyü kapatmaz |
 | **Kamera** | Odada kamera seçimi, açmadan önce yalnızca senin gördüğün önizleme, oda sahibinin kapatabilmesi. Kaydedilmez |
 | **Sesli konuşma** | Odada mikrofon seçimi, tuşa basınca konuşma, kişiyi kendin için ya da herkes için susturma |
-| **Kontrol iste** | İzlerken fare ve klavye için izin istersin, karşıdaki kabul ederse çalışır |
+| **İzin sende** | Biri bağlanırken "Sadece görsün" ya da "Görsün ve kontrol etsin" dersin. Sadece izleyen, sonradan kontrol için izin isteyebilir |
 | **Kişi bazlı izin** | Her arkadaş için ayrı: kontrol, pano, ses, kayıt |
 | **Kişiye özel şifre** | İstersen bir arkadaşın kendi şifresiyle sormadan girer. Şifre yalnızca onun bilgisayarında çalışır |
 | **Son 1 dakikayı kaydet** | Güzel anı sonradan videoya çevirir. Arkadaşının ekranı için onun izni gerekir |
@@ -52,9 +54,13 @@ Kişiler, numaralar ve görüntüler örnektir.
 |---|---|
 | ![Arkadaşının ekranını izlerken üstteki çubuk ve açık menü](docs/izleme.png) | ![Bağlı kişinin adı, izinleri ve bağlantıyı kesme düğmesi](docs/bagli.png) |
 
+| İki arkadaşa birden bağlıyken | Eylemler: karşı bilgisayar için kısayollar |
+|---|---|
+| ![Üstte iki sekme ve yeni bağlantı düğmesi](docs/sekmeler.png) | ![Pencere değiştir, Başlat ve Görev Yöneticisi düğmeleri](docs/kisayollar.png) |
+
 | Odanın sahibi | Odada izlerken |
 |---|---|
-| ![Oda numarası, odadakiler, kameralar ve alttaki çubuk](docs/oda.png) | ![Odada kamera, mikrofon ve ekran paylaşma düğmeleri](docs/oda-izleme.png) |
+| ![Oda numarası, odadakiler, kameralar ve alttaki çubuk](docs/oda.png) | ![Odada görüntü, kişiler, el kaldırma, tepki ve alttaki düğmeler](docs/oda-izleme.png) |
 
 | Dosya gelince | Ses ve mikrofon |
 |---|---|
@@ -93,7 +99,7 @@ Program ücretli bir imza sertifikasıyla imzalanmadığı için Windows ilk aç
 ## Bilinen sınırlar
 
 - Ekranını yalnızca Windows bilgisayar paylaşabilir. Windows 10'da geliştirildi ve denendi.
-- 0.11 ve daha eski sürümlerle bağlanamaz. Sesli konuşma, kontrol isteme ve odada kayıt için iki tarafta da 0.14, kamera için 0.15, telefonun 5 dakika beklenmesi için ekranını gösterende 0.15.1, telefondan yazı yazmak için 0.16.2 gerekir.
+- 0.11 ve daha eski sürümlerle bağlanamaz. Sesli konuşma, kontrol isteme ve odada kayıt için iki tarafta da 0.14, kamera için 0.15, telefonun 5 dakika beklenmesi için ekranını gösterende 0.15.1, telefondan yazı yazmak için 0.16.2, arkadaki sekmenin hiç görüntü göndermemesi için karşıda 1.0, odada el kaldırma ve tepki için herkeste 1.0 gerekir.
 - Kamera ve sesli konuşma yalnızca odada var, bire bir bağlantıda yok.
 - Yönetici olarak açılmış programları kontrol etmek için CemoDesk'in de yönetici olarak açılması gerekir.
 - Bazı oyunlar uzaktan gelen fare ve klavyeyi kabul etmez.

@@ -48,7 +48,10 @@ pub static _load_config_used: LoadConfig = LoadConfig { size: size_of::<LoadConf
 pub fn harden() {
     use windows::{Win32::System::LibraryLoader::*, core::w};
     unsafe {
-        let _ = SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_USER_DIRS);
+        // Korunamiyorsa acilma: yanindaki sahte dosya calisabilirdi. Windows 10'da basarisiz olmaz.
+        if SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_USER_DIRS).is_err() {
+            std::process::exit(3);
+        }
         let _ = SetDllDirectoryW(w!("")); // calisma klasoru de aranmaz
     }
 }

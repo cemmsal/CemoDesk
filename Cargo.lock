@@ -342,7 +342,7 @@ dependencies = [
 
 [[package]]
 name = "cemodesk"
-version = "0.16.2"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "argon2",

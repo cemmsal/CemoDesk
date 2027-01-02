@@ -15,6 +15,10 @@ pub const CAP_AWAY: u8 = 8;
 pub const CAP_BULK: u8 = 16;
 /// Telefon klavyesinden yazi (ToHost::Text).
 pub const CAP_TEXT: u8 = 32;
+/// Arkadaki sekmeye goruntu gonderilmez (ToHost::Pause).
+pub const CAP_PAUSE: u8 = 64;
+/// Odada el kaldirma ve tepkiler (React). Son bos bit buydu: yenisi icin ikinci bir bayt eklenir, eskiler okumaz.
+pub const CAP_REACT: u8 = 128;
 /// Tek iletide yazilabilecek harf.
 pub const MAX_TYPE: usize = 256;
 /// Arka plandaki telefon en fazla bu kadar beklenir, sn.
@@ -22,7 +26,7 @@ pub const MAX_AWAY: u16 = 300;
 /// "Koptu, geri gel" kapanis kodu. Diger kodlar bilerek kesildi demektir.
 pub const LOST: u32 = 77;
 #[cfg(windows)]
-pub const CAPS: u8 = CAP_ASK | CAP_VOICE | CAP_CAM | CAP_AWAY | CAP_BULK | CAP_TEXT;
+pub const CAPS: u8 = CAP_ASK | CAP_VOICE | CAP_CAM | CAP_AWAY | CAP_BULK | CAP_TEXT | CAP_PAUSE | CAP_REACT;
 #[cfg(not(windows))]
 pub const CAPS: u8 = 0;
 /// Odadan ayrilma nedenleri (baglanti kapanis metni).
@@ -36,6 +40,12 @@ pub const MIC_GAG: u8 = 2;
 /// Ayni listede kamera: acik, oda sahibi kapatti.
 pub const CAM_ON: u8 = 4;
 pub const CAM_GAG: u8 = 8;
+/// Ayni listede: elini kaldirdi. (CAP_REACT)
+pub const HAND: u8 = 16;
+/// React: 0 elimi indir, 1 elimi kaldir, 2..=MOODS tepki.
+pub const MOODS: u8 = 5;
+/// Tepki bu kadar sure gorunur.
+pub const MOOD_FOR: std::time::Duration = std::time::Duration::from_secs(4);
 /// Bir kamera karesinin en buyuk hali.
 pub const MAX_CAM: usize = 48 * 1024;
 /// Tanisma mesaji: karsi taraf henuz onaylanmamis.
@@ -87,6 +97,10 @@ pub enum ToHost {
     Away(u16),
     /// Telefon klavyesinden yazilan harfler: tus degil, harfin kendisi. Kontrol izni ister. (CAP_TEXT)
     Text(String),
+    /// Baska bir sekmeye gectim: donene kadar goruntu gonderme, baglanti acik kalsin. (CAP_PAUSE)
+    Pause(bool),
+    /// Odada el kaldirma ve tepki, bkz. MOODS. (CAP_REACT)
+    React(u8),
 }
 
 /// Bir karenin karsi taraftaki masrafi, ms.
@@ -150,6 +164,8 @@ pub enum ToViewer {
     CamOff(u8),
     /// Kameranin bit hizi, kbit/sn. (CAP_CAM)
     CamRate(u16),
+    /// Odadan biri (Voices'taki sayisi) tepki verdi, 2..=MOODS. (CAP_REACT)
+    React { who: u8, kind: u8 },
 }
 
 pub async fn send<T: Serialize>(s: &mut SendStream, m: &T) -> Result<()> {

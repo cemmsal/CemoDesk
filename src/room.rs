@@ -105,6 +105,8 @@ pub struct Member {
     /// Sesli konusmadaki sayisi ve mikrofonu.
     pub tag: u8,
     pub mic: AtomicBool,
+    /// Soz istiyor.
+    pub hand: AtomicBool,
     /// Kamerasi acik mi, digerlerinin kameralarini goruyor mu?
     pub cam: AtomicBool,
     sees: AtomicBool,
@@ -189,12 +191,25 @@ pub enum Seen { New, Back, Twin }
 
 /// Ses ve seritte gosterilecek olay.
 #[derive(Clone, Copy, PartialEq)]
-enum Ev { Ask, In, Out, Warn, Quiet }
+enum Ev { Ask, In, Out, Warn, Hand, Quiet }
 
 /// Oda sahibi yerine ekranini gosteren uye.
 /// Uyeye giden emirler. Sinirli: okumayan ya da asiri kare yollayan uye bellegi sisiremez, baglantisi kesilir.
 #[derive(Clone)]
 struct Back { tx: mpsc::Sender<ToViewer>, conn: Connection }
+
+/// Tepki: kim, tur, ne zaman, ekranda kacinci sutunda.
+pub type Mood = (String, u8, Instant, u8);
+
+/// Tepkiyi kisa listeye ekler; eskiyenler ve fazlasi duser.
+pub fn put_mood(l: &mut Vec<Mood>, name: &str, kind: u8) {
+    let col = l.last().map_or(0, |m| (m.3 + 1) % 3);
+    l.retain(|m| m.2.elapsed() < MOOD_FOR);
+    if l.len() >= 24 {
+        l.remove(0);
+    }
+    l.push((name.to_string(), kind, Instant::now(), col));
+}
 
 impl Back {
     fn send(&self, m: ToViewer) -> bool {
@@ -203,6 +218,10 @@ impl Back {
             self.conn.close(LOST.into(), b"yavas");
         }
         ok
+    }
+    /// Onemsiz haber: kuyruk doluysa dusurulur, kimsenin baglantisi bu yuzden kopmaz.
+    fn hint(&self, m: ToViewer) {
+        let _ = self.tx.try_send(m);
     }
 }
 
@@ -283,6 +302,7 @@ pub struct Room {
     veil: AtomicU32,
     /// Karartma, acma ve gosteren degisince artar. Eski nesilden kalan kare kuyrukta olsa da gonderilmez.
     epoch: AtomicU32,
+    moods: Mutex<Vec<Mood>>,
     /// (toplam satir, son satirlar)
     chat: Mutex<(usize, VecDeque<(String, String)>)>,
     /// Kareler yalnizca bu kilit altinda dagitilir: iki kaynagin goruntusu karismaz.
@@ -311,7 +331,7 @@ impl Room {
             code: code::new_code().into(), ready: false.into(), locked: false.into(), sound: false.into(), screen: capture::monitors().first().map_or(0, |m| m.id).into(), quality: 0.into(), bps: 0.into(),
             load: (false.into(), 0.into(), 0.into()), members: Default::default(), banned: Default::default(), grace: Default::default(), names: Default::default(), denied: Default::default(), waiting: Default::default(), ring: Default::default(),
             ends: Mutex::new(Instant::now() + mins(LIFE)), over: false.into(), shut: false.into(), rec_all: false.into(), rec_asks: Default::default(), home: Default::default(), rec_quiet: Default::default(), voice: Default::default(), tags: Default::default(), gagged: Default::default(), no_cam: Default::default(), cam_gate: Default::default(), cam: Default::default(), recs: Default::default(), perm_gate: Default::default(), expired: false.into(), veil: 0.into(), epoch: 0.into(), chat: Default::default(), stop: false.into(),
-            stage: Default::default(), points: true.into(), marks: Default::default(), asking: Default::default(), quiet: Default::default(), solo: false, cap: u32::MAX.into(),
+            stage: Default::default(), points: true.into(), marks: Default::default(), moods: Default::default(), asking: Default::default(), quiet: Default::default(), solo: false, cap: u32::MAX.into(),
             closed: Default::default(), strip: Default::default(), label: Default::default(),
         }
     }
@@ -649,7 +669,31 @@ impl Room {
         let me = self.voice.get().map(|(v, n)| (0, n.clone(), if v.mic() { MIC_ON } else { 0 } | if cam { CAM_ON } else { 0 }));
         me.into_iter().chain(self.members().iter().filter(|m| m.caps & CAP_VOICE != 0)
             .map(|m| (m.tag, m.name.clone(), if m.mic.load(SeqCst) { MIC_ON } else { 0 } | if self.gagged(m.id) { MIC_GAG } else { 0 }
-                | if m.cam.load(SeqCst) { CAM_ON } else { 0 } | if self.cam_barred(m.id) { CAM_GAG } else { 0 }))).collect()
+                | if m.cam.load(SeqCst) { CAM_ON } else { 0 } | if self.cam_barred(m.id) { CAM_GAG } else { 0 }
+                | if m.hand.load(SeqCst) { HAND } else { 0 }))).collect()
+    }
+    /// Tepkiyi herkese (gonderene de) yollar. Kim oldugunu oda soyler, gonderen secemez. `tag` 0: oda sahibi.
+    fn mood(&self, tag: u8, name: &str, kind: u8) {
+        if !(2..=MOODS).contains(&kind) || !self.open_talk() {
+            return;
+        }
+        put_mood(&mut guard(&self.moods), name, kind);
+        for m in self.members().iter().filter(|m| m.caps & CAP_REACT != 0) {
+            m.back.hint(ToViewer::React { who: tag, kind });
+        }
+    }
+    /// Oda sahibinin tepkisi.
+    pub fn my_mood(&self, kind: u8) {
+        self.mood(0, "Sen", kind);
+    }
+    pub fn moods(&self) -> Vec<Mood> {
+        guard(&self.moods).clone()
+    }
+    /// Oda sahibi birinin elini indirir (soz verdi).
+    pub fn lower(self: &Arc<Self>, m: &Member) {
+        if m.hand.swap(false, SeqCst) && let Some(sh) = self.home.get().and_then(|h| h.upgrade()) {
+            self.changed(&sh, Ev::Quiet);
+        }
     }
     /// Konusma paketini konusan disindaki herkese yollar. `d`: [sira | MARK][Opus]
     fn spread(&self, tag: u8, d: &[u8]) {
@@ -1028,6 +1072,7 @@ impl Room {
                 (_, Some(p)) => format!("{} gösteriyor, odada {n} kişi", p.0),
                 _ if self.hidden() => format!("Ekranın karartıldı, odada {n} kişi"),
                 _ if self.lost() => "Gösterdiğin pencere kapandı, yenisini seç".to_string(),
+                _ if let Some(m) = self.members().iter().find(|m| m.hand.load(SeqCst)) => format!("{} el kaldırdı", m.name),
                 _ => format!("{n} kişi izliyor"),
             },
         };
@@ -1048,7 +1093,7 @@ impl Room {
         match ev {
             Ev::Ask => crate::sys::play(crate::sys::Tone::Ask),
             // Surenin azaldigi sohbete de yazilir.
-            Ev::Warn => crate::sys::play(crate::sys::Tone::Message),
+            Ev::Warn | Ev::Hand => crate::sys::play(crate::sys::Tone::Message),
             Ev::In => crate::sys::play(crate::sys::Tone::Join),
             Ev::Out => crate::sys::play(crate::sys::Tone::Leave),
             Ev::Quiet => {}
@@ -1271,7 +1316,7 @@ async fn member(sh: &Arc<Shared>, room: &Arc<Room>, come: Come, slot: tokio::syn
     let (perm, never) = { let p = perm_now(); (p, p.is_some_and(|p| p.record == Rec::Never)) };
     let barred = perm.is_some_and(|p| p.mode == Mode::Block);
     let me = Member {
-        rec: (!never && guard(&room.recs).get(&id).copied().unwrap_or(perm.is_some_and(|p| p.record == Rec::Allow))).into(), no_rec: never.into(), caps, tag, mic: false.into(), cam: false.into(), cam_turn: 0.into(), cam_gen: 0.into(), sees: false.into(), cams, cam_ok: Default::default(), since: Instant::now(),
+        rec: (!never && guard(&room.recs).get(&id).copied().unwrap_or(perm.is_some_and(|p| p.record == Rec::Allow))).into(), no_rec: never.into(), caps, tag, mic: false.into(), hand: false.into(), cam: false.into(), cam_turn: 0.into(), cam_gen: 0.into(), sees: false.into(), cams, cam_ok: Default::default(), since: Instant::now(),
         name, id, conn: conn.clone(), low: false.into(), fit: Mutex::new(Fit::new()), rate: Mutex::new(Rate::new(Instant::now())),
         flow: Flow::default(), seq: 0.into(), queued: 0.into(), need: true.into(), hears: false.into(), away: None.into(), tx: ftx, back: Back { tx: order, conn: conn.clone() },
     };
@@ -1323,7 +1368,10 @@ async fn member(sh: &Arc<Shared>, room: &Arc<Room>, come: Come, slot: tokio::syn
             if caps & CAP_VOICE != 0 && turn % 5 == 0 {
                 let mut now = room.voices();
                 if caps & CAP_CAM == 0 {
-                    now.iter_mut().for_each(|l| l.2 &= MIC_ON | MIC_GAG);
+                    now.iter_mut().for_each(|l| l.2 &= !(CAM_ON | CAM_GAG));
+                }
+                if caps & CAP_REACT == 0 {
+                    now.iter_mut().for_each(|l| l.2 &= !HAND);
                 }
                 if now != talk {
                     talk = now;
@@ -1407,6 +1455,7 @@ async fn member(sh: &Arc<Shared>, room: &Arc<Room>, come: Come, slot: tokio::syn
     // Uyeden yalnizca bunlar dinlenir: fare, klavye ve pano mesajlari odada yok sayilir.
     let reader = async {
         let (mut pace, mut quick) = (Pace::new(), Pace::quick());
+        let mut raised = None::<Instant>;
         loop {
             match recv_max::<ToHost>(&mut rx, MAX_HELLO).await? {
                 ToHost::Ack(n) => me.flow.ack(n),
@@ -1458,6 +1507,26 @@ async fn member(sh: &Arc<Shared>, room: &Arc<Room>, come: Come, slot: tokio::syn
                     crate::net::nap(&me.away, &me.flow, n);
                     me.need.store(true, SeqCst); // arada kare kacirdi, tam kareden baslar
                 }
+                ToHost::Pause(on) => {
+                    if me.flow.set_away(on) {
+                        me.need.store(true, SeqCst);
+                    }
+                }
+                ToHost::React(_) if caps & CAP_REACT == 0 => {}
+                ToHost::React(0) => room.lower(&me),
+                ToHost::React(1) => if pace.ok() && room.open_talk() && !me.hand.swap(true, SeqCst) {
+                    // Indirip kaldirarak ust uste ses caldirilamasin, sohbet dolmasin.
+                    let new = raised.is_none_or(|t| t.elapsed() > Duration::from_secs(15));
+                    if new {
+                        raised = Some(Instant::now());
+                        room.say("", &format!("{} el kaldırdı", me.name));
+                    }
+                    room.changed(sh, if new { Ev::Hand } else { Ev::Quiet });
+                },
+                ToHost::React(k) => if pace.ok() {
+                    room.mood(me.tag, &me.name, k);
+                    sh.repaint();
+                },
                 ToHost::Cam { .. } if caps & CAP_CAM == 0 => {}
                 ToHost::Cam { on, see, nth } => {
                     if me.sees.swap(see, SeqCst) != see {
@@ -1681,7 +1750,7 @@ impl Present {
             let (tx, rx) = mpsc::channel(HARD as usize);
             let m = Member {
                 name: String::new(), id: conn.remote_id(), conn: conn.clone(), low: low.into(), fit: Mutex::new(Fit::new()), rate: Mutex::new(Rate::new(Instant::now())),
-                flow: Flow::default(), seq: 0.into(), queued: 0.into(), need: true.into(), hears: false.into(), away: None.into(), rec: false.into(), no_rec: true.into(), caps: 0, tag: 0, mic: false.into(), cam: false.into(), cam_turn: 0.into(), cam_gen: 0.into(), sees: false.into(), cams: mpsc::channel(1).0, cam_ok: Default::default(), since: Instant::now(), tx, back: Back { tx: mpsc::channel(1).0, conn: conn.clone() },
+                flow: Flow::default(), seq: 0.into(), queued: 0.into(), need: true.into(), hears: false.into(), away: None.into(), rec: false.into(), no_rec: true.into(), caps: 0, tag: 0, mic: false.into(), hand: false.into(), cam: false.into(), cam_turn: 0.into(), cam_gen: 0.into(), sees: false.into(), cams: mpsc::channel(1).0, cam_ok: Default::default(), since: Instant::now(), tx, back: Back { tx: mpsc::channel(1).0, conn: conn.clone() },
             };
             (Arc::new(m), rx)
         };
@@ -1774,6 +1843,10 @@ static SPENT: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::At
 fn spent(i: usize, d: Duration) {
     SPENT[i].fetch_add(d.as_micros() as u64, SeqCst);
 }
+
+/// Ekranda gercekten degisen kareler: test, duran ekranla donan goruntuyu boyle ayirir.
+#[cfg(test)]
+pub static FRESH: AtomicU32 = AtomicU32::new(0);
 
 /// Yakala, sikistir, dagit.
 fn stream(room: &Room) -> Result<()> {
@@ -1906,6 +1979,7 @@ fn stream(room: &Room) -> Result<()> {
         let got = c.grab(50);
         #[cfg(test)]
         {
+            FRESH.fetch_add(matches!(got, Ok(true)) as u32, SeqCst);
             spent(0, blocked);
             spent(1, t_grab.elapsed());
             spent(if matches!(got, Ok(true)) { 3 } else { 4 }, Duration::from_micros(1));
@@ -2437,7 +2511,7 @@ mod tests {
         // Sinir: dolu odada yeni kamera acilmaz.
         let fill = || {
             let o = m(tb);
-            let x = Arc::new(Member { cam: true.into(), tx: mpsc::channel(1).0, cams: mpsc::channel(1).0, back: o.back.clone(), name: "x".into(), id: o.id, conn: o.conn.clone(), low: false.into(), fit: Mutex::new(Fit::new()), rate: Mutex::new(Rate::new(Instant::now())), flow: Flow::default(), seq: 0.into(), queued: 0.into(), need: true.into(), hears: false.into(), away: None.into(), rec: false.into(), no_rec: true.into(), caps: 0, tag: 200, mic: false.into(), sees: false.into(), cam_turn: 0.into(), cam_gen: 0.into(), cam_ok: Default::default(), since: Instant::now() });
+            let x = Arc::new(Member { cam: true.into(), tx: mpsc::channel(1).0, cams: mpsc::channel(1).0, back: o.back.clone(), name: "x".into(), id: o.id, conn: o.conn.clone(), low: false.into(), fit: Mutex::new(Fit::new()), rate: Mutex::new(Rate::new(Instant::now())), flow: Flow::default(), seq: 0.into(), queued: 0.into(), need: true.into(), hears: false.into(), away: None.into(), rec: false.into(), no_rec: true.into(), caps: 0, tag: 200, mic: false.into(), hand: false.into(), sees: false.into(), cam_turn: 0.into(), cam_gen: 0.into(), cam_ok: Default::default(), since: Instant::now() });
             guard(&room.members).push(x);
         };
         while room.cams_on() < cam::MAX_ON { fill(); }
@@ -2453,6 +2527,89 @@ mod tests {
     }
 
     /// Konusma oda sahibinden gecer: kapali mikrofon, susturulan ve kurala uymayan paket dagitilmaz.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn room_hands_and_moods() {
+        crate::dpi_aware();
+        let (h, _he) = peer("Ev").await;
+        let room = open(&h).unwrap();
+        let task = tokio::spawn(run(h.clone(), room.clone()));
+        until("oda hazir", 25, || room.ready.load(SeqCst)).await;
+        doorman(&room);
+        let ((a, ae), (b, be)) = (peer("Ali").await, peer("Banu").await);
+        for (s, e) in [(&a, &ae), (&b, &be)] {
+            tokio::spawn(view(s.clone(), e.clone(), Target::Code(room.code()), String::new()));
+        }
+        let list = |s: &Arc<Shared>| s.lock().view.as_ref().and_then(|v| v.room.as_ref().map(|r| (r.you, r.voices.clone()))).unwrap_or_default();
+        until("liste", 30, || list(&a).1.len() == 3 && list(&b).1.len() == 3).await;
+        let ta = list(&a).0;
+        let up = |s: &Arc<Shared>| list(s).1.iter().any(|l| l.0 == ta && l.2 & HAND != 0);
+        let send = |s: &Arc<Shared>, k: u8| s.lock().view.as_ref().unwrap().tx.send(ToHost::React(k)).unwrap();
+        let said = || room.lines().iter().filter(|l| l.0.is_empty() && l.1 == "Ali el kaldırdı").count();
+        let me = || room.members().into_iter().find(|m| m.tag == ta).unwrap();
+        // El: herkes ve kendisi gorur, sohbete bir kez yazilir; yalnizca kendisi ya da oda sahibi indirir.
+        send(&a, 1);
+        until("el kalkti", 5, || up(&a) && up(&b) && me().hand.load(SeqCst)).await;
+        send(&b, 0);
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert!(up(&a) && up(&b) && said() == 1, "baskasi indirdi");
+        send(&a, 0);
+        until("indirdi", 5, || !up(&a) && !up(&b)).await;
+        send(&a, 1);
+        until("yeniden", 5, || up(&b)).await;
+        assert_eq!(said(), 1, "ust uste ses caldi");
+        room.lower(&me());
+        until("oda sahibi indirdi", 5, || !up(&a) && !up(&b)).await;
+        // Tepki: kim oldugunu oda soyler; gecersizi dagitilmaz, hizi sinirli.
+        let moods = |s: &Arc<Shared>| s.lock().view.as_ref().unwrap().room.as_ref().unwrap().moods.clone();
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        send(&a, 3);
+        until("tepki", 5, || moods(&b).iter().any(|m| m.0 == "Ali" && m.1 == 3) && moods(&a).iter().any(|m| m.0 == "Sen") && room.moods().iter().any(|m| m.0 == "Ali")).await;
+        room.my_mood(5);
+        until("oda sahibinin tepkisi", 5, || moods(&a).iter().any(|m| m.0 == "Ev" && m.1 == 5)).await;
+        assert_eq!(room.moods().last().map(|m| (m.0.clone(), m.1)), Some(("Sen".into(), 5)));
+        for k in [MOODS + 1, 99, 255] {
+            send(&a, k);
+        }
+        tokio::time::sleep(Duration::from_secs(4)).await; // sinir yeniden dolsun
+        for _ in 0..40 {
+            send(&a, 2);
+        }
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        let got = moods(&b);
+        let n = got.iter().filter(|m| m.1 == 2).count();
+        assert!(got.iter().all(|m| (2..=MOODS).contains(&m.1)) && (3..=6).contains(&n), "tepki siniri tutmadi: {n}");
+        // Kotu niyetli oda sahibi: benim vermedigim tepkiyi bana "Sen" diye gosteremez, olmayan birini de.
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        let tb = list(&b).0;
+        let m = room.members().into_iter().find(|m| m.tag == tb).unwrap();
+        for who in [tb, 200] {
+            m.back.hint(ToViewer::React { who, kind: 4 });
+        }
+        // Gercekten bir tepki verdim, ama o baska turde geri geldi.
+        b.lock().view.as_mut().unwrap().room.as_mut().unwrap().sent.push((2, Instant::now()));
+        m.back.hint(ToViewer::React { who: tb, kind: 4 });
+        m.back.hint(ToViewer::React { who: ta, kind: 5 });
+        until("gercegi geldi", 5, || moods(&b).iter().any(|m| m.0 == "Ali" && m.1 == 5)).await;
+        assert!(!moods(&b).iter().any(|m| m.1 == 4), "uydurma tepki gosterildi");
+        // Sel gibi tepki de sinirlanir.
+        for _ in 0..200 {
+            m.back.hint(ToViewer::React { who: ta, kind: 2 });
+        }
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert!(moods(&b).len() <= 24 && b.lock().view.is_some());
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        // Sure dolunca tepki dagitilmaz.
+        *guard(&room.ends) = Instant::now();
+        until("sure doldu", 5, || room.over().is_some()).await;
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        send(&b, 4);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(!moods(&a).iter().any(|m| m.1 == 4) && !room.moods().iter().any(|m| m.1 == 4));
+        room.close();
+        task.await.unwrap();
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     #[ignore]
     async fn room_talk() {
@@ -2843,6 +3000,14 @@ mod tests {
         t.send(ToHost::Away(0)).unwrap();
         until("one gelince goruntu", 5, || g.frames.load(SeqCst) > n).await;
         assert!(m.flow.delay() < 1500, "uyku gecikme sayildi: {}", m.flow.delay());
+        // Baska sekmedeki bilgisayar: goruntu durur, suresiz bekler, donunce tam kareden baslar.
+        t.send(ToHost::Pause(true)).unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let n = g.frames.load(SeqCst);
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(g.frames.load(SeqCst) == n && guard(&m.away).is_none() && room.members().len() == 1);
+        t.send(ToHost::Pause(false)).unwrap();
+        until("sekmeye donunce goruntu", 5, || g.frames.load(SeqCst) > n).await;
         t.send(ToHost::Away(u16::MAX)).unwrap();
         until("yine arka planda", 5, || guard(&m.away).is_some()).await;
         assert!(room.gone(&m.conn, true));

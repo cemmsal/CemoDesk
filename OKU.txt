@@ -9,7 +9,7 @@ BAĞLANMA
    Şifre de yazdıysa önce karşıdakinin adı gösterilir. "Evet, bağlan" demeden şifre gönderilmez.
    Adı karşıdaki kendisi yazar, beklediğin kişi değilse vazgeç.
    Bunun için numaranı bilen kişi, sen kabul etmeden takma adını ve bilgisayar adını görebilir.
-4. Paylaşan kişinin ekranında onay penceresi çıkar. İzni o verir.
+4. Paylaşan kişinin ekranında onay penceresi çıkar: "Sadece görsün" ya da "Görsün ve kontrol etsin". Kararı o verir.
 Bir kez bağlandığın kişi "Arkadaşların" listesine eklenir, sonra numara gerekmez.
 Sık bağlandığının yanındaki yıldıza bas, Favoriler sekmesinde görünür. 8 arkadaştan sonra arama kutusu çıkar.
 
@@ -17,7 +17,18 @@ KAPATMA
 - Pencerenin X'i CemoDesk'i kapatmaz, saatin yanındaki simgelere indirir. Arkadaşların sana bağlanmak isteyince pencere kendiliğinden görünür.
 - Açmak için simgeye tıkla. Tamamen kapatmak için simgeye sağ tıkla, "Çıkış"ı seç.
 - Simgeyi göremiyorsan saatin yanındaki yukarı oka bas.
-- Birinin ekranını izlerken X o bağlantıyı bitirir ve ana ekrana döner.
+- Birinin ekranını izlerken X yalnızca o bağlantıyı bitirir. Başka sekme açıksa ona, yoksa ana ekrana dönersin.
+
+AYNI ANDA BİRKAÇ ARKADAŞ (sekmeler)
+- Birinin ekranındayken üstteki "Yeni bağlantı"ya bas, diğer arkadaşını seç. İlk bağlantın açık kalır.
+- Geçmek için sekmeye tıkla. Kapatmak için sekmedeki çarpıya ya da farenin orta tuşuyla sekmeye bas. En fazla 8 sekme açılır.
+- Yalnızca öndeki sekmenin görüntüsü ve sesi gelir, fare, klavye ve pano yalnızca ona gider. Arkadakiler bağlı bekler.
+  Odadaki konuşma arkadayken de duyulur, ama sekme değiştirince mikrofonun ve kameran kapanır. Dönünce yeniden açarsın.
+- Arkadaki sekmeden dosya gelirse haber verilir ve sekmesinde ataş görünür. Cevaplamak için o sekmeye geç.
+- Kendi odan açıkken de üstteki "Yeni bağlantı" ile bir arkadaşına bağlanabilirsin. Odan "Odan" sekmesinde açık kalır.
+- Sekmedeki sayı okunmamış mesajdır. Kendi odan açıkken "Odan" sekmesindeki sayı, cevap bekleyen istektir.
+- Tam ekranda sekmeler, fareyi üst kenarın ortasına götürünce çubukla birlikte gelir.
+- Arkadaki ekranın hiç görüntü göndermemesi için karşıda 1.0 ya da yenisi olmalı. Eski sürümde küçük kaliteye iner.
 
 WINDOWS AÇILINCA BAŞLAMA (isteğe bağlı)
 - Ayarlar > "Windows açılınca başlasın". Pencere açılmaz, CemoDesk saatin yanındaki simgede bekler. Yönetici izni istemez.
@@ -43,6 +54,11 @@ RESİM KOPYALA YAPIŞTIR
 ODA (arkadaş grubu)
 - "Oda aç"a bas, çıkan numarayı grubuna at. En fazla 10 kişi ekranını izler, bilgisayarını kullanamaz.
 - Girmek isteyeni sen kabul edersin. Çıkan kişi dönmek isterse yeniden sorulur.
+- İzlerken görüntünün yanında ya da altında odadakiler, en altta düğmeler durur. Birinin kutusuna basınca onu kendin için
+  susturabilir ya da açık mikrofonunu kapatabilirsin. "Yalnızca ekranı göster" ya da tam ekran ile hepsi gizlenir,
+  fareyi tepeye götürünce düğmeler gelir.
+- Söz istersen el simgesine bas: oda sahibine ses gider, kutunda el işareti çıkar. Gülen yüz simgesiyle tepki verirsin.
+  Oda sahibi, adının altındaki "El kaldırdı"ya basınca el iner. İkisi için de herkeste 1.0 gerekir.
 - Oda açarken ne kadar açık kalacağını seçersin: 15 dakikadan 8 saate kadar. Son 5 dakikada uzatmak isteyip istemediğin
   sorulur, uzatmazsan kendiliğinden silinir.
 - Oda açılırken ne göstereceğini seçersin: bir ekran ya da tek pencere. Sonra "Gösterdiğimi değiştir" ile değişir.
@@ -72,7 +88,7 @@ SESLİ KONUŞMA (odada)
 - Arkadaşının arkasından ses geliyorsa: "Kendim için sustur" ile yalnızca sen duymazsın. "Mikrofonunu kapat" ile herkes için
   kapanır ve kimin kapattığı sohbette yazar. Kimse başkasının mikrofonunu açamaz, kişi isterse kendisi yeniden açar.
 - Kamera: kamera simgesine bas. İlk basışta önce yalnızca sen kendini görürsün, "Kameramı aç" deyince odadakiler de görür.
-  Yanındaki oktan kameranı seçersin, arkadaşlarının görüntüsünü küçültür, büyütür ya da gizlersin. Kutuları sürükleyebilirsin.
+  Yanındaki oktan kameranı seçersin, arkadaşlarının görüntüsünü küçültür, büyütür ya da gizlersin. Kişiler gizliyken kutuları sürükleyebilirsin.
 - Kameran her odada kapalı başlar ve hiçbir yere kaydedilmez. Aynı anda en fazla 6 kamera açılır. Oda sahibi birinin
   kamerasını kapatabilir, ama kimsenin kamerasını açamaz. Kapattığında kameranın ışığı da sönmeli.
 - Sesi nereden duyacağını seçebilirsin: Ayarlar > "Ses ve mikrofon" ya da mikrofonun yanındaki ok. Kulaklık, hoparlör ya da monitör olabilir.
@@ -118,14 +134,16 @@ BAĞLIYKEN
 - Bağlanan kişi: çubuk gizlidir, fareyi görüntünün üst kenarının ortasına götürünce açılır. Simgelerin üstüne gelince ne yaptıkları yazar, dosya gönderme, işaretleme, kayıt ve diğer ayarlar üç nokta (⋮) menüsündedir.
 - Odanın sahibi: kamera, mikrofon, ekranı karartma, ses ve "Odayı kapat" pencerenin altındaki çubuktadır.
 - Paylaşan kişi: kimin bağlı olduğunu yazan şerit birkaç saniye görünüp tamamen gizlenir. Fareyi ekranın üst kenarının ortasına götürünce geri gelir.
-- "Kontrol iste": fare iznin yoksa buna bas. Arkadaşının ekranında izin penceresi çıkar, kabul ederse fare ve klavyen çalışır.
+- "Kontrol iste": arkadaşın "Sadece görsün" dediyse ve fareye ihtiyacın olursa buna bas. Arkadaşının ekranında izin penceresi çıkar, kabul ederse fare ve klavyen çalışır.
 - Ses: karşıdaki bilgisayarın sesini hoparlör simgesiyle açıp kapatır, üç nokta (⋮) menüsünden kısıp açarsın. Bu yalnızca sende değişir.
 - Göz simgesi, "Sadece izle": yayın gibi izlersin. Görüntü en iyi kalitede gelir (1080p, 60 kareye kadar), fare ve klavyen karşıya gitmez. Aynı simgeyle geri dönersin.
   Fare iznin yoksa bu kalite kendiliğinden seçilir. İnternet yetmezse kendiliğinden 720p'ye iner.
 - Kesmek için şeritteki "Bağlantıyı kes" ya da Ctrl + Alt + K (oyunda da çalışır).
 - İnternet koparsa 30 saniye içinde kendiliğinden yeniden bağlanır.
 - Görüntü takılırsa "..." menüsünden "Akıcı (720p)" seç.
-- Alt+Tab ve Windows tuşu karşıda çalışır. Kendi pencerelerine dönmek için "..." menüsünden bunu kapat ya da görev çubuğuna tıkla.
+- Alt+Tab ve Windows tuşu karşıda çalışır. Kendi pencerelerine dönmek için Eylemler'den bunu kapat ya da görev çubuğuna tıkla.
+- Alt+Tab kendi bilgisayarında kalırsa Alt + Page Up'a bas: karşıda Alt+Tab ile aynı işi görür.
+- Üstteki Eylemler düğmesi karşıda pencere değiştirir, masaüstünü gösterir, Başlat'ı, Dosya Gezgini'ni ve Görev Yöneticisi'ni açar.
 - Sağ alttaki "Sohbet"ten yazışabilirsiniz. Yazılanlar bağlantı bitince silinir.
   Mesaj, bağlantı ve istek seslerini Ayarlar'dan ayrı ayrı kapatabilirsin.
 - Üstteki "gecikme" yazısının üstüne gelince görüntünün nerede beklediğini görürsün: karşı bilgisayar, internet ya da senin bilgisayarın.

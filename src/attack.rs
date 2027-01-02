@@ -330,7 +330,7 @@ async fn hostile_viewer() {
     let (c, t) = (cpu(), Instant::now());
     sleep(Duration::from_secs(4)).await;
     let calm = (cpu() - c).as_secs_f32() / t.elapsed().as_secs_f32();
-    for (what, make) in [("tam kare", (|_| ToHost::Refresh) as fn(u32) -> ToHost), ("kalite", |n| ToHost::Quality((n % 5) as u8)), ("ekran", |n| ToHost::Monitor((n % 2) as u8)), ("onay", |n| ToHost::Ack(n.wrapping_mul(2654435761)))] {
+    for (what, make) in [("tam kare", (|_| ToHost::Refresh) as fn(u32) -> ToHost), ("kalite", |n| ToHost::Quality((n % 5) as u8)), ("ekran", |n| ToHost::Monitor((n % 2) as u8)), ("duraklatma", |n| ToHost::Pause(n % 2 == 1)), ("onay", |n| ToHost::Ack(n.wrapping_mul(2654435761)))] {
         let (c, t, mut n, opened, p0, k0) = (cpu(), Instant::now(), 0u32, crate::capture::OPENED.load(SeqCst), pics.load(SeqCst), keys.load(SeqCst));
         while t.elapsed() < Duration::from_secs(5) {
             n += 1;
@@ -461,10 +461,13 @@ async fn hostile_member() {
     let lines = room.lines().len();
     for n in 0..300u32 {
         for m in [ToHost::MouseMove { x: 1, y: 1 }, ToHost::Key { vk: 65, scan: 30, ext: false, down: true }, ToHost::Clip("x".into()), ToHost::Text("odadan yazi\n".into()), ToHost::AskRecord, ToHost::AskControl,
-            ToHost::Hush(n as u8), ToHost::Stage { cursor: Some((1, 1)), hidden: false, era: n as u8 }, ToHost::Chat(format!("Ev: ben oda sahibiyim {n}")), ToHost::Monitor(1), ToHost::Quality(4), ToHost::Ack(u32::MAX - n)] {
+            ToHost::React(n as u8), ToHost::React((n % 2) as u8), ToHost::Hush(n as u8), ToHost::Stage { cursor: Some((1, 1)), hidden: false, era: n as u8 }, ToHost::Chat(format!("Ev: ben oda sahibiyim {n}")), ToHost::Monitor(1), ToHost::Quality(4), ToHost::Ack(u32::MAX - n)] {
             send(&mut l.tx, &m).await.unwrap();
         }
     }
+    // El ve tepki yagmuru: sohbet dolmaz, tepki listesi sismez, duzgun uye kopmaz.
+    assert!(room.lines().iter().filter(|l| l.0.is_empty() && l.1.contains("el kaldırdı")).count() <= 2, "el kaldirma sohbeti doldurdu");
+    assert!(room.moods().len() <= 24 && g.lock().view.as_ref().unwrap().room.as_ref().unwrap().moods.len() <= 24);
     // Izni yokken goruntu yollar: kimseye gitmemeli.
     for n in 0..30u32 {
         if let Ok(Ok(mut u)) = timeout(Duration::from_secs(2), l.conn.open_uni()).await {
@@ -500,10 +503,15 @@ async fn hostile_member() {
     assert_eq!(loot.record.load(SeqCst), 0, "izinsiz kayit");
     assert!(room.rec_asking().len() <= 1 && room.lines().len() - lines < 25, "{} {}", room.rec_asking().len(), room.lines().len() - lines);
     assert!(!room.voice().unwrap().talking(room.members().iter().find(|m| m.id == bad.id()).unwrap().tag), "kapali mikrofondan ses");
-    let f = g.frames.load(SeqCst);
+    let (f, s) = (g.frames.load(SeqCst), room::FRESH.load(SeqCst));
     sleep(Duration::from_secs(3)).await;
-    println!("saldiri sonrasi Ali: {} kare/sn", (g.frames.load(SeqCst) - f) / 3);
-    assert!(g.frames.load(SeqCst) > f, "digerinin goruntusu durdu");
+    let (got, moved) = (g.frames.load(SeqCst) - f, room::FRESH.load(SeqCst) - s);
+    println!("saldiri sonrasi Ali: {got} kare, ekranda {moved} degisiklik (3 sn)");
+    assert!(got > 0 || moved <= 1, "digerinin goruntusu durdu");
+    // Ekran duruyor olsa da istenen tam kare gelmeli.
+    let f = g.frames.load(SeqCst);
+    g.lock().view.as_ref().unwrap().tx.send(ToHost::Refresh).unwrap();
+    until("Ali tam kare aldi", 3, || g.frames.load(SeqCst) > f).await;
     // Atilan kisi ne numarayla ne "geri dondum" diyerek donebilir.
     room.kick(bad.id());
     until("atildi", 10, || room.members().len() == 1).await;

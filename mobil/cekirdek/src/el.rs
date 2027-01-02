@@ -92,6 +92,8 @@ impl El {
             return (self.birak().into_iter().collect(), None);
         }
         if ![o.x, o.y, o.sx, o.sy, o.en, o.boy].iter().all(|v| v.is_finite()) || o.en < 1.0 || o.boy < 1.0 {
+            // Kalkan parmagin yeri bozuk gelse de basili dugme karsida kalmasin.
+            if o.tur == Tur::Kalkti { l.extend(self.birak()) }
             return (l, None);
         }
         match o.tur {
@@ -109,7 +111,7 @@ impl El {
         self.parmak.push((o.no, o.x, o.y));
         match self.parmak.len() {
             1 => {
-                self.aday = self.tik.is_some_and(|t| (0..=CIFT_MS).contains(&(o.t - t.0)) && (o.yuzey || uzak((o.x, o.y), (t.1, t.2)) < CIFT_DP));
+                self.aday = self.tik.is_some_and(|t| (0..=CIFT_MS).contains(&o.t.saturating_sub(t.0)) && (o.yuzey || uzak((o.x, o.y), (t.1, t.2)) < CIFT_DP));
                 self.mod_ = Mod::Tek;
                 self.bas = (o.x, o.y, o.sx, o.sy, o.t);
                 (self.kipirdadi, self.uzun, self.teker, self.son_t) = (false, false, (0.0, 0.0), o.t);
@@ -139,7 +141,7 @@ impl El {
         match self.mod_ {
             Mod::Tek if i == 0 && !self.uzun => {
                 let (mut dx, mut dy) = (o.x - px, o.y - py);
-                let dt = (o.t - self.son_t).max(1) as f32;
+                let dt = o.t.saturating_sub(self.son_t).max(1) as f32;
                 self.son_t = o.t;
                 if !self.kipirdadi {
                     if uzak((o.x, o.y), (self.bas.0, self.bas.1)) < TITREME {
@@ -213,7 +215,7 @@ impl El {
                 if self.surukle {
                     l.push(Is::Dugme(0, false));
                     self.tik = None;
-                } else if !self.kipirdadi && !self.uzun && o.t - self.bas.4 < TIK_MS {
+                } else if !self.kipirdadi && !self.uzun && (0..TIK_MS).contains(&o.t.saturating_sub(self.bas.4)) {
                     // Cift tiklamanin ikisi de ayni noktaya gider, yoksa Windows iki ayri tik sayar.
                     let (sx, sy) = self.tik.filter(|_| self.aday).map_or((self.bas.2, self.bas.3), |t| (t.3, t.4));
                     if !o.yuzey { l.push(Is::Git(sx, sy)) }
@@ -225,7 +227,7 @@ impl El {
                 (self.surukle, self.mod_) = (false, Mod::Bitti);
             }
             Mod::Iki => {
-                if o.yuzey && o.t - self.iki.3 < TIK_MS { l.extend([Is::Dugme(1, true), Is::Dugme(1, false)]) }
+                if o.yuzey && (0..TIK_MS).contains(&o.t.saturating_sub(self.iki.3)) { l.extend([Is::Dugme(1, true), Is::Dugme(1, false)]) }
                 self.mod_ = Mod::Bitti;
             }
             Mod::Kaydir | Mod::Buyut if i < 2 => self.mod_ = Mod::Bitti,
@@ -345,5 +347,19 @@ mod tests {
             bak(e.birak().into_iter().collect(), &mut b);
             assert_eq!(b, [0; 3]);
         }
+    }
+
+    /// Kalkan parmagin yeri bozuk gelirse suruklenen dugme yine birakilir.
+    #[test]
+    fn broken_lift_still_releases() {
+        let mut e = El::default();
+        let o = |tur, x: f32, t| Olay { yuzey: true, tur, no: 0, x, y: 50.0, sx: 0.5, sy: 0.5, en: 300.0, boy: 170.0, yakin: false, t };
+        e.olay(o(Tur::Indi, 50.0, 0));
+        e.olay(o(Tur::Kalkti, 50.0, 40));
+        e.olay(o(Tur::Indi, 50.0, 120));
+        let l = [70.0, 90.0].iter().enumerate().flat_map(|(i, x)| e.olay(o(Tur::Gezdi, *x, 140 + i as i64 * 16)).0).collect::<Vec<_>>();
+        assert!(l.contains(&Is::Dugme(0, true)), "{l:?}");
+        assert_eq!(e.olay(o(Tur::Kalkti, f32::NAN, 200)).0, [Is::Dugme(0, false)]);
+        assert!(e.olay(o(Tur::Indi, 50.0, i64::MIN)).1.is_none() && e.olay(o(Tur::Kalkti, 50.0, i64::MAX)).1.is_none());
     }
 }

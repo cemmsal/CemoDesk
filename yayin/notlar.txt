@@ -1,3 +1,12 @@
+- Sekmeler: aynı anda birden çok arkadaşına bağlan. Birinin ekranındayken üstteki "Yeni bağlantı"ya bas, diğerine bağlan. İlk bağlantın kopmaz, sekmesine tıklayınca kaldığın yerden sürer.
+- Arkadaki sekme görüntü almaz: internet ve işlemci yalnızca baktığın ekran için harcanır. (Karşıdakinde de 1.0 olmalı, eski sürümde görüntü küçük kaliteye iner.)
+- Sekme değiştirince mikrofonun ve kameran kapanır, baktığın ekran tazelenmeden tıklaman karşıya gitmez, arkadaki bilgisayar panonu değiştiremez.
+- Kendi odan açıkken de bir arkadaşına bağlanabilirsin.
+- Odada izleyenler için yeni ekran: kişiler, sohbet ve düğmeler görüntünün yanında durur, üstünü kapatmaz. İstersen yalnızca ekranı gösterirsin.
+- Odada el kaldır, tepki ver. Birinin kutusuna basınca onu kendin için susturabilirsin.
+- Biri bağlanırken iki seçenek: "Sadece görsün" ya da "Görsün ve kontrol etsin". Sadece izleyen sonradan kontrol isteyebilir.
+- Eylemler düğmesi: karşı bilgisayarda pencere değiştir, masaüstünü göster, Başlat'ı, Dosya Gezgini'ni ya da Görev Yöneticisi'ni aç.
+- Alt+Tab bazen karşıda değil kendi bilgisayarında çalışıyordu. Yakalaması sağlamlaştırıldı; yine de olursa CemoDesk haber verir ve Alt + Page Up aynı işi görür.
 - Telefondan kontrol: telefonundaki CemoDesk 0.2.1 ile izlerken "Kontrol"e bas, bilgisayarda kabul et. Fareyi, klavyeyi ve kısayolları telefondan kullan. Yazı yazmak için bilgisayarda bu sürüm gerekir.
 - Güvenlik: programın yanına (ör. İndirilenler klasörüne) konmuş sahte bir Windows dosyası artık çalışamaz. 0.16.1 ve öncesi bazı dosyalarda buna açıktı, herkesin güncellemesi önerilir.
 - Telefon uygulaması arka plandayken bilgisayar ona görüntü göndermez: internet ve işlemci boşa harcanmaz.

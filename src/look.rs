@@ -165,6 +165,18 @@ pub mod ikon {
     pub const SCREEN_RECORD: &str = "\u{f679}";
     pub const VIDEOCAM_OFF: &str = "\u{e04c}";
     pub const SEARCH: &str = "\u{ef7a}";
+    pub const KEYBOARD: &str = "\u{e312}";
+    pub const ADD_TO_QUEUE: &str = "\u{e05c}";
+    pub const SWAP_HORIZ: &str = "\u{e8d4}";
+    pub const SELECT_WINDOW: &str = "\u{e6fa}";
+    pub const GRID_VIEW: &str = "\u{e9b0}";
+    pub const MONITORING: &str = "\u{f190}";
+    pub const FRONT_HAND: &str = "\u{e769}";
+    pub const ADD_REACTION: &str = "\u{e1d3}";
+    pub const THUMB_UP: &str = "\u{f577}";
+    pub const FAVORITE: &str = "\u{e87e}";
+    pub const CELEBRATION: &str = "\u{ea65}";
+    pub const SENTIMENT_VERY_SATISFIED: &str = "\u{e815}";
 }
 
 pub fn ico(i: &str, size: f32) -> RichText {
@@ -204,6 +216,90 @@ pub fn dock(ui: &mut Ui, i: &str, on: bool, enabled: bool, hint: &str) -> Respon
     let label = hint.lines().next().unwrap_or_default().to_string();
     res.widget_info(|| WidgetInfo::selected(Role::Button, enabled, on, &label));
     if enabled { res.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(hint) } else { res.on_hover_text(hint) }
+}
+
+/// Sekmede gorunenler: solda yuvarlak resim, simge ya da donen halka; ad; kucuk durum simgeleri; okunmamis mesaj.
+pub struct TabFace<'a> { pub icon: Option<&'a str>, pub name: &'a str, pub id: &'a str, pub busy: bool, pub marks: Vec<(&'static str, Color32)>, pub unread: usize, pub hint: String, pub closes: bool }
+
+/// (basildi, kapatildi)
+pub fn tab(ui: &mut Ui, on: bool, w: f32, f: &TabFace) -> (bool, bool) {
+    let (r, res) = ui.allocate_exact_size(vec2(w, 34.0), Sense::click());
+    let hot = res.hovered() || res.contains_pointer();
+    let p = ui.painter();
+    if on {
+        p.rect(r, 17.0, CARD(), Stroke::new(1.5, ACCENT()), StrokeKind::Inside);
+    } else {
+        p.rect_filled(r, 17.0, if hot { SOFT_HOVER() } else { SOFT() });
+    }
+    let c = pos2(r.left() + 18.0, r.center().y);
+    if f.busy {
+        ui.put(Rect::from_center_size(c, vec2(18.0, 18.0)), Spinner::new().size(18.0).color(ACCENT()));
+    } else if let Some(i) = f.icon {
+        p.text(c, Align2::CENTER_CENTER, i, ico_font(19.0), if on { ICON() } else { DIM() });
+    } else {
+        ui.scope_builder(UiBuilder::new().max_rect(Rect::from_center_size(c, vec2(24.0, 24.0))), |ui| avatar(ui, f.name, f.id, 24.0));
+    }
+    let mut right = r.right() - 10.0;
+    let (mut shut, mut dot) = (false, None);
+    // Dar sekmede kapatma isareti yalnizca ondekinde durur, yanlislikla basilmasin.
+    if f.closes && (on || hot && w > 110.0) {
+        let x = Rect::from_center_size(pos2(r.right() - 17.0, r.center().y), vec2(24.0, 24.0));
+        let b = ui.interact(x, res.id.with("kapat"), Sense::click());
+        if b.hovered() {
+            ui.painter().circle_filled(x.center(), 12.0, DANGER());
+        }
+        ui.painter().text(x.center(), Align2::CENTER_CENTER, ikon::CLOSE, ico_font(16.0), if b.hovered() { Color32::WHITE } else { DIM() });
+        b.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{} sekmesini kapat", f.name)));
+        shut = b.on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Bu bağlantıyı kapat").clicked();
+        right = x.left() - 2.0;
+    }
+    let p = ui.painter();
+    // Dar sekmede sigmayan isaretler tek bir noktaya iner.
+    let fits = |right: f32| right - 18.0 >= r.left() + 32.0;
+    if f.unread > 0 && !fits(right) {
+        dot = Some(ACCENT());
+    } else if f.unread > 0 {
+        let n = if f.unread > 9 { "9+".into() } else { f.unread.to_string() };
+        let b = Rect::from_center_size(pos2(right - 9.0, r.center().y), vec2(18.0, 18.0));
+        p.rect_filled(b, 9.0, ACCENT());
+        p.text(b.center(), Align2::CENTER_CENTER, n, FontId::new(11.0, bold()), Color32::WHITE);
+        right = b.left() - 4.0;
+    }
+    for (i, color) in &f.marks {
+        if !fits(right) {
+            dot = Some(*color);
+            continue;
+        }
+        p.text(pos2(right - 8.0, r.center().y), Align2::CENTER_CENTER, *i, ico_font(15.0), *color);
+        right -= 19.0;
+    }
+    if let Some(c) = dot {
+        p.circle(pos2(r.left() + 28.0, r.top() + 9.0), 4.5, c, Stroke::new(1.5, CARD()));
+    }
+    let text = Rect::from_min_max(pos2(r.left() + 36.0, r.top()), pos2(right, r.bottom()));
+    if text.width() > 14.0 {
+        let job = Label::new(RichText::new(f.name).font(FontId::new(13.5, bold())).color(if on { TEXT() } else { DIM() })).truncate().selectable(false).sense(Sense::hover());
+        ui.scope_builder(UiBuilder::new().max_rect(text).layout(Layout::left_to_right(Align::Center)), |ui| ui.add(job));
+    }
+    res.widget_info(|| WidgetInfo::selected(Role::Tab, true, on, f.name));
+    let middle = res.middle_clicked() && f.closes;
+    let res = res.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(&f.hint);
+    (res.clicked() && !shut, shut || middle)
+}
+
+/// Sekmelerin sagindaki "yeni baglanti". Yer varsa adi da yazar.
+pub fn plus(ui: &mut Ui, wide: bool, enabled: bool, hint: &str) -> bool {
+    let label = "Yeni bağlantı";
+    let (r, res) = ui.allocate_exact_size(vec2(if wide { 142.0 } else { 40.0 }, 34.0), if enabled { Sense::click() } else { Sense::hover() });
+    let c = if enabled { TEXT() } else { DIM().gamma_multiply(0.6) };
+    ui.painter().rect_filled(r, 17.0, if enabled && res.hovered() { SOFT_HOVER() } else { SOFT() });
+    let x = if wide { r.left() + 20.0 } else { r.center().x };
+    ui.painter().text(pos2(x, r.center().y), Align2::CENTER_CENTER, ikon::ADD_TO_QUEUE, ico_font(19.0), if enabled { ICON() } else { c });
+    if wide {
+        ui.painter().text(pos2(r.left() + 36.0, r.center().y), Align2::LEFT_CENTER, label, FontId::new(13.5, bold()), c);
+    }
+    res.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, label));
+    if enabled { res.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(hint).clicked() } else { res.on_hover_text(hint); false }
 }
 
 /// Telefonlardaki alt menu gibi: ustte simge, altta kisa adi. Acikken simgenin arkasi mavidir.
@@ -440,30 +536,144 @@ pub fn online(ui: &mut Ui, r: Rect) {
 
 pub fn avatar(ui: &mut Ui, name: &str, id: &str, size: f32) {
     let (r, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
+    initial(ui.painter(), r.center(), name, id, size);
+}
+
+fn initial(p: &Painter, at: Pos2, name: &str, id: &str, size: f32) {
     let h = id.bytes().fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
     const C: [(u8, u8, u8); 7] = [(92, 107, 242), (22, 140, 130), (196, 86, 48), (168, 74, 190), (38, 130, 78), (204, 62, 108), (30, 124, 184)];
     let (cr, cg, cb) = C[(h % 7) as usize];
     let c = Color32::from_rgb(cr, cg, cb);
-    ui.painter().circle_filled(r.center(), size / 2.0, c);
+    p.circle_filled(at, size / 2.0, c);
     let ch = name.chars().next().map(|c| match c { 'i' => "İ".to_string(), c => c.to_uppercase().to_string() }).unwrap_or("?".into());
-    ui.painter().text(r.center(), Align2::CENTER_CENTER, ch, FontId::new(size * 0.45, bold()), Color32::WHITE);
+    p.text(at, Align2::CENTER_CENTER, ch, FontId::new(size * 0.45, bold()), Color32::WHITE);
+}
+
+/// Tepkiler: (simge, adi, rengi). Sira proto::MOODS ile ayni, 2'den baslar.
+pub const MOOD: [(&str, &str, Color32); 4] = [
+    (ikon::THUMB_UP, "Beğendim", Color32::from_rgb(77, 148, 255)),
+    (ikon::FAVORITE, "Bayıldım", Color32::from_rgb(244, 84, 116)),
+    (ikon::SENTIMENT_VERY_SATISFIED, "Güldüm", Color32::from_rgb(240, 176, 40)),
+    (ikon::CELEBRATION, "Kutluyorum", Color32::from_rgb(164, 112, 240)),
+];
+
+/// Tepkiler sol altta belirip yukselir, sonra kaybolur. Tiklamalara engel olmaz.
+/// `still`: altta yazi ve dugme var; yukselmez, son ucu ortada tek sira durur.
+pub fn moods(ctx: &Context, area: Rect, still: bool, list: &[crate::room::Mood]) {
+    let life = crate::proto::MOOD_FOR.as_secs_f32();
+    let p = ctx.layer_painter(eframe::egui::LayerId::new(eframe::egui::Order::Foreground, Id::unique("tepkiler"))).with_clip_rect(area);
+    let list = if still { &list[list.len().saturating_sub(3)..] } else { list };
+    let col = ((area.width() - 32.0) / 3.0).clamp(60.0, 124.0);
+    for (i, (name, kind, at, n)) in list.iter().enumerate() {
+        let t = at.elapsed().as_secs_f32() / life;
+        let Some((icon, _, c)) = MOOD.get(usize::from(*kind).wrapping_sub(2)).filter(|_| t < 1.0) else { continue };
+        let a = (t * 8.0).min(1.0) * ((1.0 - t) * 3.0).min(1.0);
+        // Ust uste gelenler yan yana durur; sigmayan ad kisalir.
+        let mut job = text::LayoutJob::simple_singleline(crate::proto::nick_of(name).into(), FontId::new(13.0, bold()), Color32::WHITE);
+        job.wrap = text::TextWrapping::truncate_at_width(col - 54.0);
+        let g = p.layout_job(job);
+        let w = g.rect.width() + 50.0;
+        let r = if still {
+            Rect::from_min_size(pos2(area.center().x + (i as f32 - list.len() as f32 / 2.0) * col, area.bottom() - 44.0), vec2(w, 36.0))
+        } else {
+
+            Rect::from_min_size(pos2(area.left() + 16.0 + f32::from(*n) * col, area.bottom() - 52.0 - t * (area.height() * 0.4).min(170.0)), vec2(w, 36.0))
+        };
+        p.rect_filled(r, 18.0, Color32::from_black_alpha((170.0 * a) as u8));
+        p.text(r.left_center() + vec2(20.0, 0.0), Align2::CENTER_CENTER, icon, ico_font(22.0), c.gamma_multiply(a));
+        p.galley(pos2(r.left() + 37.0, r.center().y - g.rect.height() / 2.0), g, Color32::WHITE.gamma_multiply(a));
+        ctx.request_repaint_after(std::time::Duration::from_millis(33));
+    }
+}
+
+/// Renkli tepki dugmesi.
+pub fn mood(ui: &mut Ui, kind: usize) -> Response {
+    let (i, name, c) = MOOD[kind];
+    let (r, res) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::click());
+    if res.hovered() {
+        ui.painter().circle_filled(r.center(), 22.0, SOFT());
+    }
+    ui.painter().text(r.center(), Align2::CENTER_CENTER, i, ico_font(if res.hovered() { 30.0 } else { 27.0 }), c);
+    res.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
+    res.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(name)
+}
+
+/// Cubuktaki simgenin kosesindeki sayi (okunmamis mesaj).
+pub fn badge(ui: &Ui, at: Rect, n: usize) {
+    if n > 0 {
+        let c = at.right_top() + vec2(-8.0, 8.0);
+        ui.painter().circle_filled(c, 8.5, ACCENT());
+        ui.painter().text(c, Align2::CENTER_CENTER, if n > 9 { "9+".into() } else { n.to_string() }, FontId::new(10.5, bold()), Color32::WHITE);
+    }
+}
+
+/// Odadaki bir kisinin kutusu.
+pub struct Seat<'a> {
+    pub name: &'a str,
+    /// Bas harfi ve rengi bundan gelir ("Sen" yazan kutuda gercek adim).
+    pub who: &'a str,
+    /// Kamerasi acik; goruntusu geldiyse resmi.
+    pub cam: bool,
+    pub tex: Option<eframe::egui::TextureId>,
+    pub mirror: bool,
+    pub talking: bool,
+    /// None: sesli konusmaya katilamiyor.
+    pub mic: Option<bool>,
+    pub hand: bool,
+}
+
+/// Kisi kutusu: kamera ya da bas harfi, altta adi, ustte kaldirdigi el.
+pub fn seat(ui: &mut Ui, size: Vec2, s: &Seat) -> Response {
+    let (r, res) = ui.allocate_exact_size(size, Sense::click());
+    let p = ui.painter().with_clip_rect(r.expand(3.0).intersect(ui.clip_rect()));
+    if s.cam {
+        picture(ui, &p, r, s.tex, s.mirror);
+    } else {
+        p.rect(r, 14.0, if res.hovered() { SOFT_HOVER() } else { SOFT() }, Stroke::new(1.0, LINE()), StrokeKind::Inside);
+        initial(&p, r.center() - vec2(0.0, 9.0), s.who, s.who, (size.y * 0.46).min(54.0));
+    }
+    if s.talking {
+        p.rect_stroke(r, 14.0, Stroke::new(2.5, OK()), StrokeKind::Inside);
+    }
+    label(ui, r, s.name, s.mic != Some(false));
+    if s.hand {
+        let c = r.right_top() + vec2(-20.0, 20.0);
+        p.circle_filled(c, 13.0, Color32::from_rgb(240, 176, 40));
+        p.text(c, Align2::CENTER_CENTER, ikon::FRONT_HAND, ico_font(16.0), Color32::from_rgb(40, 28, 0));
+    }
+    res.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{}{}", s.name, if s.hand { ", el kaldırdı" } else { "" })));
+    res
 }
 
 /// Kamera kutusu: goruntu ya da bas harf, altta adi. `mirror`: kendi goruntum aynadaki gibi.
 pub fn cam_box(ui: &mut Ui, size: Vec2, tex: Option<eframe::egui::TextureId>, name: &str, mirror: bool, talking: bool, mic: bool) -> Response {
     let (r, res) = ui.allocate_exact_size(size, Sense::hover());
     let p = ui.painter().with_clip_rect(r.expand(3.0).intersect(ui.clip_rect()));
-    p.rect_filled(r, 14.0, Color32::from_rgb(38, 42, 52));
-    match tex {
-        Some(t) => {
-            let (a, b) = if mirror { (1.0, 0.0) } else { (0.0, 1.0) };
-            eframe::egui::Image::new((t, size)).corner_radius(14).uv(Rect::from_min_max(pos2(a, 0.0), pos2(b, 1.0))).paint_at(ui, r);
-        }
-        None => { p.text(r.center() - vec2(0.0, 8.0), Align2::CENTER_CENTER, ikon::VIDEOCAM, FontId::new(26.0, FontFamily::Name("ikon".into())), Color32::from_gray(150)); }
-    }
+    picture(ui, &p, r, tex, mirror);
     if talking {
         p.rect_stroke(r, 14.0, Stroke::new(2.5, OK()), eframe::egui::StrokeKind::Inside);
     }
+    label(ui, r, name, mic);
+    res.widget_info(|| WidgetInfo::labeled(Role::Image, true, format!("{name} kamerası")));
+    res
+}
+
+fn picture(ui: &Ui, p: &Painter, r: Rect, tex: Option<eframe::egui::TextureId>, mirror: bool) {
+    p.rect_filled(r, 14.0, Color32::from_rgb(38, 42, 52));
+    match tex {
+        Some(t) => {
+            // Kutu 16:9'dan darsa goruntu ezilmez, yanlari kesilir.
+            let cut = ((1.0 - r.aspect_ratio() * 9.0 / 16.0) / 2.0).clamp(0.0, 0.4);
+            let (a, b) = if mirror { (1.0 - cut, cut) } else { (cut, 1.0 - cut) };
+            eframe::egui::Image::new((t, r.size())).corner_radius(14).uv(Rect::from_min_max(pos2(a, 0.0), pos2(b, 1.0))).paint_at(ui, r);
+        }
+        None => { p.text(r.center() - vec2(0.0, 8.0), Align2::CENTER_CENTER, ikon::VIDEOCAM, FontId::new(26.0, FontFamily::Name("ikon".into())), Color32::from_gray(150)); }
+    }
+}
+
+/// Kutunun altindaki ad; mikrofonu kapaliysa isaretiyle.
+fn label(ui: &Ui, r: Rect, name: &str, mic: bool) {
+    let size = r.size();
     let g = ui.painter().layout(name.into(), FontId::new(12.5, bold()), Color32::WHITE, size.x - 46.0);
     let h = 20.0;
     let b = Rect::from_min_size(pos2(r.left() + 7.0, r.bottom() - h - 7.0), vec2(g.rect.width().min(size.x - 46.0) + if mic { 14.0 } else { 32.0 }, h));
@@ -473,8 +683,6 @@ pub fn cam_box(ui: &mut Ui, size: Vec2, tex: Option<eframe::egui::TextureId>, na
         p.text(b.left_center() + vec2(7.0, 0.0), Align2::LEFT_CENTER, ikon::MIC_OFF, FontId::new(14.0, FontFamily::Name("ikon".into())), Color32::from_gray(210));
     }
     p.galley(pos2(b.left() + if mic { 7.0 } else { 25.0 }, b.center().y - g.rect.height().min(18.0) / 2.0), g, Color32::WHITE);
-    res.widget_info(|| WidgetInfo::labeled(Role::Image, true, format!("{name} kamerası")));
-    res
 }
 
 /// Kucuk sohbet kutusu. Gonderilen yaziyi dondurur.

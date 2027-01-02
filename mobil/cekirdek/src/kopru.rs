@@ -34,7 +34,7 @@ pub unsafe fn kare(p: *mut u8, n: usize, ms: i32) -> i64 {
 /// # Safety
 /// `p` en az `kare * 2` sayi almali ve bu cagri boyunca yalnizca bizim olmali.
 pub unsafe fn ses(p: *mut i16, kare: usize) -> bool {
-    if p.is_null() || kare > 48_000 {
+    if p.is_null() || !p.is_aligned() || kare > 48_000 {
         return false;
     }
     let out = unsafe { std::slice::from_raw_parts_mut(p, kare * 2) };

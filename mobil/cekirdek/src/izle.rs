@@ -260,7 +260,7 @@ fn tus(n: u8, down: bool) -> ToHost {
     ToHost::Key { vk, scan, ext, down }
 }
 
-pub struct Izleyici { rt: tokio::runtime::Runtime, ic: Arc<Ic>, ep: Arc<tokio::sync::OnceCell<Endpoint>>, ad: Mutex<String>, is: Mutex<Option<tokio::task::JoinHandle<()>>> }
+pub struct Izleyici { rt: tokio::runtime::Runtime, ic: Arc<Ic>, ep: Arc<tokio::sync::OnceCell<Endpoint>>, ad: Mutex<String>, is: Mutex<Option<tokio::task::JoinHandle<()>>>, sira: Mutex<()> }
 
 pub fn yeni_anahtar() -> [u8; 32] {
     SecretKey::generate().to_bytes()
@@ -282,7 +282,7 @@ impl Izleyici {
             }
             ic2.guncelle(|d| d.hazir = true);
         });
-        Ok(Self { rt, ic, ep, ad: Mutex::new(full_name(takma, cihaz)), is: Mutex::default() })
+        Ok(Self { rt, ic, ep, ad: Mutex::new(full_name(takma, cihaz)), is: Mutex::default(), sira: Mutex::default() })
     }
 
     pub fn ad_degis(&self, takma: &str, cihaz: &str) {
@@ -296,7 +296,8 @@ impl Izleyici {
             (_, Ok(id)) => Hedef::Kisi(id),
             _ => return false,
         };
-        self.bitir();
+        let _sira = kilit(&self.sira); // iki cagri ust uste binerse iki oturum kalmasin
+        self.bitir_is();
         self.ic.kontrolde.store(false, SeqCst);
         if self.ic.duraklat.swap(false, SeqCst) {
             self.ic.beklet.store(0, SeqCst);
@@ -324,6 +325,10 @@ impl Izleyici {
 
     /// Kullanici bitirdi.
     pub fn bitir(&self) {
+        let _sira = kilit(&self.sira);
+        self.bitir_is();
+    }
+    fn bitir_is(&self) {
         if let Some(j) = kilit(&self.is).take() {
             j.abort();
             let _ = self.rt.block_on(async { timeout(Duration::from_secs(1), j).await });
@@ -374,7 +379,7 @@ impl Izleyici {
         self.ic.onayla(seq);
         self.ic.kareler.fetch_add(1, SeqCst);
         let d = kilit(&self.ic.st);
-        !d.oda || (!d.gizli && mon as u32 == self.ic.nesil.load(SeqCst))
+        !self.ic.duraklat.load(SeqCst) && (!d.oda || (!d.gizli && mon as u32 == self.ic.nesil.load(SeqCst)))
     }
 
     /// Cozucu yeni acildi ya da bozuldu: tam kare iste.
@@ -400,6 +405,12 @@ impl Izleyici {
         }
         ic.beklet.store(sn.unwrap_or(0).into(), SeqCst);
         if sn.is_some() {
+            // Donunce eski goruntu bir an bile gorunmesin.
+            let mut k = kilit(&ic.kare);
+            k.q.clear();
+            k.yolda.clear();
+            k.bekle = true;
+            drop(k);
             ic.birak(); // basili dugme karsida kalmasin, donuste eski dokunus tamamlanmasin
         }
         *kilit(&ic.son_an) = sn.map(|s| std::time::SystemTime::now() + Duration::from_secs(s.into()));
@@ -476,6 +487,7 @@ impl Izleyici {
     }
     /// Secili yaziyi bilgisayarda kopyalatir; gelince `pano_no` artar.
     pub fn kopyala(&self) {
+        if !self.ic.izinli() || !kilit(&self.ic.st).pano { return }
         *kilit(&self.ic.pano) = (Some(Instant::now()), String::new());
         self.kisayol(3);
     }
@@ -499,7 +511,7 @@ impl Izleyici {
     }
     /// Ctrl, Shift ya da Alt'i sonraki tus icin tut / birak.
     pub fn tut(&self, n: u8) {
-        if n < 3 { self.ic.guncelle(|d| d.tutulan ^= 1 << n) }
+        if n < 3 && self.ic.izinli() { self.ic.guncelle(|d| d.tutulan ^= 1 << n) }
     }
     /// Bir tusa basip birakir; tutulanlar onunla birlikte basilir.
     /// `ek`: gercek klavyede birlikte basilan Ctrl, Shift, Alt (bit 0, 1, 2). `n` buyuk harf ya da rakam da olabilir.
@@ -515,6 +527,9 @@ impl Izleyici {
         if let Some(l) = KISAYOL.get(n as usize) { self.birlikte(l) }
     }
     fn birlikte(&self, l: &[u8]) {
+        // Suruklerken basili tutulan Ctrl, Shift, Alt'a dokunulmaz: dugme kalkinca birakilacak.
+        let b = kilit(&self.ic.basili).iter().flatten().fold(0, |a, v| a | v);
+        let l: Vec<u8> = l.iter().copied().filter(|n| *n > 2 || b >> n & 1 == 0).collect();
         self.ic.girdi(l.iter().map(|n| tus(*n, true)).chain(l.iter().rev().map(|n| tus(*n, false))));
     }
     /// Klavyeden yazilan. Ctrl tutuluyorsa harf degil kisayoldur.
@@ -742,6 +757,10 @@ async fn oturum(ic: &Arc<Ic>, ep: &Endpoint, hedef: &Hedef, ad: &str, sifre: &st
                 continue;
             }
             let mut k = kilit(&ic.kare);
+            if ic.duraklat.load(SeqCst) {
+                k.bekle = true; // tam bu sirada alta atildi
+                continue;
+            }
             if k.q.len() >= QUEUE {
                 // Cozucu durdu (ekran yok): bastan, tam kareden baslanir.
                 let son = k.q.back().map(|f| f.1);
@@ -784,14 +803,19 @@ async fn oturum(ic: &Arc<Ic>, ep: &Endpoint, hedef: &Hedef, ad: &str, sifre: &st
                     ic.guncelle(|d| d.ses = b);
                 }
                 ToViewer::Control(b) => {
-                    ic.birak();
+                    // Once izin kalkar, sonra birakilir: arada yeni bir basis cikmaz.
                     ic.guncelle(|d| (d.kontrol, d.istek) = (b && !oda, ""));
+                    ic.birak();
                 }
-                ToViewer::ClipOn(b) => ic.guncelle(|d| d.pano = b && !oda),
+                ToViewer::ClipOn(b) => {
+                    ic.guncelle(|d| d.pano = b && !oda);
+                    if !b { *kilit(&ic.pano) = (None, String::new()) }
+                }
                 // Karsinin panosu yalnizca "Telefona kopyala"dan hemen sonra alinir, baska zaman atilir.
                 ToViewer::Clip(t) => {
+                    let acik = kilit(&ic.st).pano;
                     let mut p = kilit(&ic.pano);
-                    if p.0.take_if(|a| a.elapsed() < PANO).is_some() && !oda {
+                    if p.0.take_if(|a| a.elapsed() < PANO).is_some() && acik && !oda {
                         p.1 = t;
                         drop(p);
                         ic.guncelle(|d| d.pano_no += 1);
@@ -1000,6 +1024,34 @@ mod tests {
         ic.duraklat.store(false, SeqCst);
         dene(&ic);
         assert_eq!(gidenler(&mut rx), ["d0+", "d0-", "git"]);
+    }
+
+    /// Suruklerken kullanilan kisayol, surukleme icin basili duran Ctrl'yi birakmaz. Izin yokken pano da beklenmez.
+    #[test]
+    fn shortcuts_respect_the_drag_and_permission() {
+        let i = Izleyici::new(yeni_anahtar(), "Ali", "tel").unwrap();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        *kilit(&i.ic.tx) = Some(tx);
+        i.ic.kontrolde.store(true, SeqCst);
+        i.ic.guncelle(|d| (d.asama, d.kontrol, d.pano) = (Asama::Izliyor, true, true));
+        i.tut(0);
+        i.dugme(0, true);
+        i.kisayol(3);
+        i.dugme(0, false);
+        assert_eq!(gidenler(&mut rx), ["11+", "d0+", "43+", "43-", "d0-", "11-"]);
+        i.kopyala();
+        assert!(kilit(&i.ic.pano).0.is_some());
+        let _ = gidenler(&mut rx);
+        // Alta atilinca kuyruk ve beklenen pano silinir, izin kalkinca hicbir sey tutulmaz.
+        kilit(&i.ic.kare).q.push_back((0, 7, vec![0, 0, 1, 0x65]));
+        i.duraklat(Some(300));
+        assert!(kilit(&i.ic.kare).q.is_empty() && kilit(&i.ic.pano).0.is_none());
+        i.duraklat(None);
+        i.ic.guncelle(|d| d.kontrol = false);
+        let _ = gidenler(&mut rx);
+        i.kopyala();
+        i.tut(1);
+        assert!(kilit(&i.ic.pano).0.is_none() && kilit(&i.ic.st).tutulan == 0 && gidenler(&mut rx).is_empty());
     }
 
     /// Birakinca beklenen pano da unutulur: sonraki baglantinin panosu telefona alinmaz.
