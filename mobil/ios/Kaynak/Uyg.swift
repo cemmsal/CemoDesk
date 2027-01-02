@@ -103,7 +103,9 @@ struct Olcum { var kare = 0; var ms = 0; var mbit = 0.0; var toplamMb = 0; var d
 
     func baslat() {
         #if DEBUG
-        if Ornek.kur(self) { deneme = true; return }
+        // Once isaretlenir: ornek ekran kurulurken ses acilmasin.
+        deneme = ProcessInfo.processInfo.environment["CEMO_EKRAN"] != nil
+        if Ornek.kur(self) { return }
         #endif
         oku()
         let (t, c) = (takma, UIDevice.current.model)
