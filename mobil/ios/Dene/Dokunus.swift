@@ -27,10 +27,10 @@ final class Dokunus: XCTestCase {
         while e.exists, Date().timeIntervalSince(s) < 8 { RunLoop.current.run(until: Date() + 0.2) }
         XCTAssertFalse(e.exists, "hala gorunuyor: \(e)", line: satir)
     }
-    private func olsun(_ ne: String, satir: UInt = #line, _ k: () -> Bool) {
+    private func olsun(_ ne: @autoclosure () -> String, satir: UInt = #line, _ k: () -> Bool) {
         let s = Date()
         while !k(), Date().timeIntervalSince(s) < 8 { RunLoop.current.run(until: Date() + 0.2) }
-        XCTAssertTrue(k(), ne, line: satir)
+        XCTAssertTrue(k(), ne(), line: satir)
     }
     private func bas(_ ad: String, satir: UInt = #line) { let e = d(ad); gor(e, ad, satir: satir); e.tap() }
     /// iOS 26 soruyu balonda acar, "Vazgec" koymaz: disina dokununca kapanir. Eskisinde dugme vardir.
@@ -38,7 +38,9 @@ final class Dokunus: XCTestCase {
         if d("Vazgeç").exists { d("Vazgeç").tap() } else { u.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap() }
     }
     private var iz: String { u.staticTexts["iz"].label }
-    private func izde(_ s: String, satir: UInt = #line) { olsun("cekirdege gitmedi: \(s), giden: \(iz)", satir: satir) { iz.contains(s) } }
+    /// Emirler tam eslesir: "tus:6" ararken "tus:65" sayilmaz. Arada bosluk varsa o sirayla art arda gitmis olmali.
+    private func izde(_ s: String, satir: UInt = #line) { olsun("cekirdege gitmedi: \(s), giden: \(iz)", satir: satir) { " \(iz) ".contains(" \(s) ") } }
+    private func emirler(_ bas: String...) -> [String] { iz.split(separator: " ").map(String.init).filter { e in bas.contains { e.hasPrefix($0) } } }
 
     // MARK: ana ekran
 
@@ -152,10 +154,14 @@ final class Dokunus: XCTestCase {
         gor(yazi("aynı adı kullanan başka biri"))
         bas("Vazgeç")
         gor(yazi("Kimi izleyelim?"))
-        XCTAssertFalse(iz.contains("cevap"), iz)
+        // "bitir" gittiyse ondan once gidecek bir cevap da yazilmis olurdu.
+        izde("bitir:0")
+        XCTAssertEqual(emirler("cevap"), [], iz)
         ac("soru")
         bas("Evet, bağlan")
-        izde("cevap")
+        olsun("cevap gitmedi: \(iz)") { !emirler("cevap").isEmpty }
+        RunLoop.current.run(until: Date() + 1)
+        XCTAssertEqual(emirler("cevap", "bitir").count, 1, iz)
     }
 
     // MARK: izleme
@@ -208,7 +214,7 @@ final class Dokunus: XCTestCase {
         gor(d("Klavye"))
         bas("Bitir")
         u.alerts.buttons["Bitir"].tap()
-        izde("bitir")
+        izde("bitir:0")
         gor(yazi("Kimi izleyelim?"))
     }
 
@@ -216,13 +222,14 @@ final class Dokunus: XCTestCase {
         ac("kontrol")
         let e = her("Bilgisayarın ekranı")
         gor(e)
-        e.tap()
-        izde("dokun0"); izde("dokun2")
-        e.swipeLeft()
-        e.press(forDuration: 1)
-        e.pinch(withScale: 2, velocity: 2)
-        // Her inen parmak kalkmis olmali, yoksa fare dugmesi karsida basili kalir.
-        olsun("parmak asili kaldi: \(iz)") { iz.components(separatedBy: "dokun0").count == iz.components(separatedBy: "dokun2").count }
+        // Her hareket cekirdege ulasmali ve inen her parmak kalkmali, yoksa fare dugmesi karsida basili kalir.
+        var parmak = 0
+        for (ad, n, yap) in [("dokunma", 1, { e.tap() }), ("kaydirma", 1, { e.swipeLeft() }), ("basili tutma", 1, { e.press(forDuration: 1) }), ("iki parmak", 2, { e.pinch(withScale: 2, velocity: 2) })] as [(String, Int, () -> Void)] {
+            yap()
+            parmak += n
+            olsun("\(ad): \(parmak) parmak beklenirken giden \(iz)") { emirler("dokun0").count == parmak && emirler("dokun2").count == parmak }
+        }
+        XCTAssertEqual(emirler("dokun3"), [], iz)
         gor(d("Klavye"))
     }
 
@@ -259,12 +266,12 @@ final class Dokunus: XCTestCase {
         if !d("Kısayollar").waitForExistence(timeout: 4) { bas("Klavye") }
         bas("Telefondan yapıştır")
         // iPhone'un kendi izin sorusu.
-        let izin = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow Paste"]
+        let izin = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons.matching(NSPredicate(format: "label IN %@", ["Allow Paste", "Yapıştırmaya İzin Ver"])).firstMatch
         if izin.waitForExistence(timeout: 4) { izin.tap() }
         gor(u.alerts["Bilgisayara yazılsın mı?"])
         gor(yazi("toplanti saat 15"))
         u.alerts.buttons["Yaz"].tap()
-        izde("yapistir")
+        izde("yapistir:16")
     }
 
     func testYatayKontrol() {
@@ -288,16 +295,27 @@ final class Dokunus: XCTestCase {
     func testIzinYoksa() {
         ac("kontrol", ["CEMO_ALT": "ret"])
         gor(yazi("İzin verilmedi"))
+        elSurulemez()
         bas("Yeniden iste")
         gor(yazi("Kontrol izni istendi"))
-        izde("kontrolIste")
+        izde("kontrolIste:0")
+        elSurulemez()
+        XCTAssertEqual(emirler("kontrolIste").count, 1, iz)
         bas("Yalnızca izle")
         gor(u.textFields["Mesaj yaz"])
     }
 
+    /// Karsi taraf izin vermeden ekrana dokunmak bilgisayara hicbir fare, tus ya da yazi gondermez.
+    private func elSurulemez(satir: UInt = #line) {
+        XCTAssertFalse(her("Bilgisayarın ekranı").exists, "izin yokken dokunma yuzeyi acik", line: satir)
+        for ad in ["Klavye", "Tuşlar", "Eylemler", "Sol tık", "Telefondan yapıştır"] { XCTAssertFalse(d(ad).exists, "izin yokken \(ad) acik", line: satir) }
+        let orta = u.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.28))
+        for _ in 0..<2 { orta.tap(); RunLoop.current.run(until: Date() + 0.7) }
+        XCTAssertEqual(emirler("dokun", "dugme", "teker", "tus", "tut", "kisayol", "kopyala", "metin", "yapistir"), [], iz, line: satir)
+    }
+
     /// Yazilar dugmelere ve satirlara sigiyor mu ("sad..." gibi kesilme olmasin).
     func testYaziKesilmiyor() throws {
-        guard #available(iOS 17, *) else { return }
         var bulgu: [String] = []
         for e in ["ana", "bos", "numara", "ayar", "ad", "onay", "soru", "kapandi", "izle", "kontrol"] {
             ac(e)

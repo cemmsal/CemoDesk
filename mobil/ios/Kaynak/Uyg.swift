@@ -284,8 +284,10 @@ struct Olcum { var kare = 0; var ms = 0; var mbit = 0.0; var toplamMb = 0; var d
     static func kur(_ u: Uyg) -> Bool {
         let o = ProcessInfo.processInfo.environment
         guard let e = o["CEMO_EKRAN"] else { return false }
+        #if targetEnvironment(simulator)
         // Bir onceki denemede secilenler kalmasin.
         if let b = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: b) }
+        #endif
         u.takma = e == "ad" ? "" : "Deniz"
         u.tema = o["CEMO_TEMA"].flatMap(Int.init) ?? 2
         u.kime = "Mert"

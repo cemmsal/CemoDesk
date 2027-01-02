@@ -30,7 +30,7 @@ enum Cekirdek {
 #if DEBUG
 final class Izci: ObservableObject {
     static let bu = Izci()
-    static let acik = ProcessInfo.processInfo.environment["CEMO_IZ"] != nil
+    static let acik = ["CEMO_IZ", "CEMO_EKRAN"].allSatisfy { ProcessInfo.processInfo.environment[$0] != nil }
     @Published fileprivate(set) var son = "iz"
 }
 #endif

@@ -36,6 +36,7 @@ targets:
   CemoDeskDene:
     type: bundle.ui-testing
     platform: iOS
+    deploymentTarget: "17.0"
     sources: [Dene]
     dependencies: [{ target: CemoDesk }]
     settings:
