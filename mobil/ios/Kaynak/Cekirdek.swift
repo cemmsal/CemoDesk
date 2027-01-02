@@ -1,7 +1,7 @@
 import Foundation
 import Security
 
-enum Emir: Int32 { case bitir = 0, yeniCozucu, duraklat, surdur, ekran, kalite, agDegisti, ses, duzey, cevap, kontrolIste, dugme = 12, teker, tus, tut, kisayol, kopyala, kontrolde }
+enum Emir: Int32 { case bitir = 0, yeniCozucu, duraklat, surdur, ekran, kalite, agDegisti, ses, duzey, cevap, kontrolIste, dugme = 12, teker, tus, tut, kisayol, kopyala, kontrolde, tusTut }
 
 /// Rust cekirdegi (mobil/cekirdek). Bekletebilen cagrilar tek siradan gecer, arayuz durmaz.
 enum Cekirdek {

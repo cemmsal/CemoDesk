@@ -12,6 +12,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -176,7 +177,27 @@ fun Modifier.el(yuzey: Boolean, g: Gorus, indi: () -> Unit = {}) = pointerInput(
     } finally { ver(3, 0, Offset.Zero, son) }
 }
 
-/** Basili tutunca yineler: oklar, silme, kaydirma. */
+/** Parmak kalkana kadar tus bilgisayarda basili durur; yinelemeyi cekirdek yapar. Kaydirmaya baslayan parmak tusa basmaz. */
+@Composable
+private fun Modifier.basiliTus(ad: String, n: Int): Modifier {
+    val i = remember { MutableInteractionSource() }
+    val basili by i.collectIsPressedAsState()
+    LaunchedEffect(n) {
+        var indi = false
+        try {
+            i.interactions.collect {
+                when (it) {
+                    is PressInteraction.Press -> if (!indi) { indi = true; komut(Cekirdek.TUS_TUT, n or 256) }
+                    is PressInteraction.Release, is PressInteraction.Cancel -> if (indi) { indi = false; komut(Cekirdek.TUS_TUT, n) }
+                }
+            }
+        } finally { if (indi) komut(Cekirdek.TUS_TUT, n) } // basiliyken panel kapanirsa tus karsida kalmasin
+    }
+    return clickable(i, null) {}.background(if (basili) Color(0x22808080) else Color.Transparent)
+        .clearAndSetSemantics { contentDescription = ad; role = Role.Button; onClick { komut(Cekirdek.TUS, n); true } }
+}
+
+/** Basili tutunca yineler: kaydirma. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Modifier.yinele(ad: String, bas: () -> Unit): Modifier {
@@ -332,7 +353,7 @@ private fun TutTusu(i: Int, k: Kumanda, m: Modifier) {
 @Composable
 private fun DuzTus(ad: String, n: Int, m: Modifier, yol: String? = null, cerceve: Boolean = false) {
     val r = LocalRenk.current; val s = RoundedCornerShape(14.dp)
-    Box(m.height(44.dp).clip(s).background(if (cerceve) Color.Transparent else r.yumusak).then(if (cerceve) Modifier.border(1.dp, r.cizgi, s) else Modifier).yinele(ad) { komut(Cekirdek.TUS, n) }, Alignment.Center) {
+    Box(m.height(44.dp).clip(s).background(if (cerceve) Color.Transparent else r.yumusak).then(if (cerceve) Modifier.border(1.dp, r.cizgi, s) else Modifier).basiliTus(ad, n), Alignment.Center) {
         if (yol != null) Ikon(yol, 20.dp) else Yazi(ad, Modifier.padding(horizontal = 4.dp), 15.sp, kalin = FontWeight.SemiBold, satir = 1)
     }
 }
@@ -480,7 +501,11 @@ fun BoxScope.KontrolPencereleri(k: Kumanda, yatay: Boolean) {
                 Arac("Görev Yöneticisi", kisa(1, "Görev Yöneticisi"), Modifier.weight(1f), satir = 2) { Ikon(Simge.gorev) }
                 Arac("Masaüstünü göster", kisa(2, "Masaüstü"), Modifier.weight(1f), satir = 2) { Ikon(Simge.masaustu) }
                 Arac("Pencere değiştir", kisa(0, "Alt + Tab"), Modifier.weight(1f), satir = 2) { Ikon(Simge.degistir) }
-                if (Uyg.d.ekranlar > 1) Arac("Monitör", { Uyg.emir(Cekirdek.EKRAN, (Uyg.d.ekran + 1) % Uyg.d.ekranlar) }, Modifier.weight(1f), satir = 2) { Yazi("${Uyg.d.ekran + 1}", boy = 18.sp, kalin = FontWeight.Bold) } else Spacer(Modifier.weight(1f))
+                Arac("Ekran klavyesi", kisa(8, "Ekran klavyesi: tekrar basınca kapanır"), Modifier.weight(1f), satir = 2) { Ikon(Simge.klavye) }
+            }
+            if (Uyg.d.ekranlar > 1) {
+                val n = Uyg.d.ekranlar.coerceAtMost(8)
+                Secim(List(n) { (if (n < 4) "Monitör ${it + 1}" else "${it + 1}") to it }, Uyg.d.ekran) { Uyg.emir(Cekirdek.EKRAN, it) }
             }
             Yazi("Telefonla bilgisayar arasında", boy = 14.sp, renk = r.soluk)
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {

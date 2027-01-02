@@ -232,7 +232,34 @@ struct Arac<I: View>: View {
     }
 }
 
-/// Basili tutunca yineler: oklar, silme, kaydirma.
+/// Parmak kalkana kadar tus bilgisayarda basili durur; yinelemeyi cekirdek yapar.
+private struct Basili<I: View>: View {
+    var ad: String
+    var n: Int
+    @ViewBuilder var ic: I
+    @State private var indi = false
+    @State private var son = Date.distantPast
+
+    private struct Stil: ButtonStyle {
+        var degisti: (Bool) -> Void
+        func makeBody(configuration c: Configuration) -> some View { c.label.contentShape(Rectangle()).opacity(c.isPressed ? 0.55 : 1).onChange(of: c.isPressed) { degisti($0) } }
+    }
+    private func bas(_ b: Bool) {
+        if b == indi { return }
+        (indi, son) = (b, Date())
+        Cekirdek.hemen(.tusTut, n | (b ? 256 : 0))
+    }
+    var body: some View {
+        // Kaydirilan alanda cok kisa dokunus basili gorunmeyebilir, VoiceOver da gostermez: ikisinde de tek basis gider.
+        Button { if !indi, Date().timeIntervalSince(son) > 0.3 { Cekirdek.hemen(.tus, n) } } label: { ic }
+            .buttonStyle(Stil { bas($0) })
+            .accessibilityLabel(ad)
+            // Basiliyken panel kapanirsa tus karsida kalmasin.
+            .onDisappear { bas(false) }
+    }
+}
+
+/// Basili tutunca yineler: kaydirma.
 private struct Yinele<I: View>: View {
     var ad: String
     var bas: () -> Void
@@ -381,7 +408,7 @@ private struct DuzTus: View {
     @Environment(\.renk) private var r
     var body: some View {
         let s = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        Yinele(ad: ad, bas: { Cekirdek.hemen(.tus, n) }) {
+        Basili(ad: ad, n: n) {
             Group { if let simge { Image(systemName: simge) } else { Text(ad).lineLimit(1).minimumScaleFactor(0.6) } }
                 .font(.subheadline.weight(.semibold)).foregroundStyle(r.yazi).padding(.horizontal, genis ? 3 : 10).frame(minWidth: 44, maxWidth: genis ? .infinity : nil, minHeight: 44)
                 .background(cerceve ? .clear : r.yumusak, in: s).overlay { if cerceve { s.strokeBorder(r.cizgi) } }
@@ -692,7 +719,11 @@ struct Eylemler: View {
                     Arac(ad: "Görev Yöneticisi", satir: 2, bas: { kisa(1, "Görev Yöneticisi") }) { Image(systemName: "waveform.path.ecg") }
                     Arac(ad: "Masaüstünü göster", satir: 2, bas: { kisa(2, "Masaüstü") }) { Image(systemName: "desktopcomputer") }
                     Arac(ad: "Pencere değiştir", satir: 2, bas: { kisa(0, "Alt + Tab") }) { Image(systemName: "rectangle.on.rectangle") }
-                    if u.d.ekranlar > 1 { Arac(ad: "Monitör", satir: 2, bas: { Cekirdek.emir(.ekran, (u.d.ekran + 1) % u.d.ekranlar) }) { Text("\(u.d.ekran + 1)").font(.headline) } } else { Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }
+                    Arac(ad: "Ekran klavyesi", satir: 2, bas: { kisa(8, "Ekran klavyesi: tekrar basınca kapanır") }) { Image(systemName: "keyboard") }
+                }
+                if u.d.ekranlar > 1 {
+                    let n = min(u.d.ekranlar, 8)
+                    Secim(l: (0..<n).map { (n < 4 ? "Monitör \($0 + 1)" : "\($0 + 1)", $0) }, deger: Binding(get: { u.d.ekran }, set: { Cekirdek.emir(.ekran, $0) }))
                 }
                 Text("Telefonla bilgisayar arasında").font(.subheadline).foregroundStyle(r.soluk)
                 HStack(alignment: .top, spacing: 4) {

@@ -81,7 +81,8 @@ TELEFONDAN KONTROL (deneme)
   "Dokun" seçiliyken görüntünün neresine dokunursan orası tıklanır, basılı tutunca sağ tıklar.
 - Klavyenin üstünde Ctrl, Shift, Alt, Win, Esc, Tab ve oklar var. Ctrl, Shift ve Alt bir sonraki tuşa kadar basılı kalır.
 - Telefonda kopyaladığın yazı ya da kod için "Telefondan yapıştır"a bas. "PC'dekini yapıştır" (Ctrl V) bilgisayarın kendi kopyaladığını yapıştırır.
-- "Eylemler"de Görev Yöneticisi, masaüstü, pencere değiştirme, telefondan yapıştırma ve telefona kopyalama var.
+- "Eylemler"de Görev Yöneticisi, masaüstü, pencere değiştirme, ekran klavyesi, telefondan yapıştırma ve telefona
+  kopyalama var.
 - Telefondan yazı yazmak için bilgisayarda 0.16.2 ya da yenisi olmalı. Oyunlarda tuşların görülmesi için 1.1 önerilir. Ctrl + Alt + Del gönderilemez.
 
 SESLİ KONUŞMA (odada)
@@ -149,8 +150,10 @@ BAĞLIYKEN
 - Görüntü takılırsa "..." menüsünden "Akıcı (720p)" seç.
 - Alt+Tab ve Windows tuşu karşıda çalışır. Kendi pencerelerine dönmek için Eylemler'den bunu kapat ya da görev çubuğuna tıkla.
 - Alt+Tab kendi bilgisayarında kalırsa Alt + Page Up'a bas: karşıda Alt+Tab ile aynı işi görür.
-- Üstteki Eylemler düğmesi karşıda pencere değiştirir, masaüstünü gösterir, Başlat'ı, Dosya Gezgini'ni ve Görev Yöneticisi'ni açar.
-- Sağ alttaki "Sohbet"ten yazışabilirsiniz. Yazılanlar bağlantı bitince silinir.
+- Üstteki Eylemler düğmesi karşıda pencere değiştirir, masaüstünü gösterir, Başlat'ı, Dosya Gezgini'ni, Görev Yöneticisi'ni
+  ve ekran klavyesini açar. Ekran klavyesine tıklayabilmek için karşıdaki CemoDesk yönetici olarak açık olmalı.
+- Sağ alttaki "Sohbet"ten yazışabilirsiniz. Her mesajın saati yazar, gülen yüz düğmesinden emoji seçilir.
+  Yazılanlar bağlantı bitince silinir.
   Mesaj, bağlantı ve istek seslerini Ayarlar'dan ayrı ayrı kapatabilirsin.
 - Üstteki "gecikme" yazısının üstüne gelince görüntünün nerede beklediğini görürsün: karşı bilgisayar, internet ya da senin bilgisayarın.
 

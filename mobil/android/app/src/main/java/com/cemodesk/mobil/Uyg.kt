@@ -15,7 +15,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
 
-data class Satir(val kim: String, val yazi: String, val ben: Boolean)
+/** `an`: geldigi an, 1970'ten beri saniye. */
+data class Satir(val kim: String, val yazi: String, val ben: Boolean, val an: Long = 0) {
+    private fun yaz(b: String) = java.text.SimpleDateFormat(b, java.util.Locale.forLanguageTag("tr-TR")).format(java.util.Date(an * 1000))
+    val saat: String get() = yaz("HH:mm")
+    val gun: String get() = yaz("d MMMM yyyy")
+}
 
 data class Durum(
     val surum: Long = -1, val nesil: Int = 0, val hazir: Boolean = false, val asama: String = "bos", val neden: String = "", val ad: String = "", val kimlik: String = "",
@@ -259,7 +264,7 @@ object Uyg {
         val y = Durum(
             o.getLong("surum"), o.getInt("nesil"), o.getBoolean("hazir"), o.getString("asama"), o.getString("neden"), o.getString("ad"), o.getString("kimlik"),
             o.getBoolean("oda"), o.getInt("ekranlar"), o.getInt("ekran"), o.getBoolean("gizli"), o.getBoolean("ses"), o.getJSONArray("odadakiler").let { a -> List(a.length()) { a.getString(it) } },
-            o.getInt("kalan_dk"), o.getJSONArray("sohbet").let { a: JSONArray -> List(a.length()) { i -> a.getJSONObject(i).let { Satir(it.getString("kim"), it.getString("yazi"), it.getBoolean("ben")) } } },
+            o.getInt("kalan_dk"), o.getJSONArray("sohbet").let { a: JSONArray -> List(a.length()) { i -> a.getJSONObject(i).let { Satir(it.getString("kim"), it.getString("yazi"), it.getBoolean("ben"), it.getLong("an")) } } },
             o.getBoolean("kontrol"), o.getBoolean("istenir"), o.getString("istek"), o.getBoolean("yazar"), o.getInt("tutulan"), o.getBoolean("pano"), o.getInt("pano_no"), o.getInt("titre"), o.getInt("engel"),
         )
         el.post { yeni(y) }

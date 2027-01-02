@@ -673,13 +673,14 @@ enum Act { Go(usize), Shut(usize), Plus }
 
 /// Karsi bilgisayarda calisan kisayollar: (simge, ad, aciklama, tuslar). Tus: (sanal kod, tarama kodu, ek tus).
 type Combo = (&'static str, &'static str, &'static str, &'static [(u16, u16, bool)]);
-const FAR: [Combo; 6] = [
+const FAR: [Combo; 7] = [
     (ikon::SWAP_HORIZ, "Pencere değiştir", "Alt + Tab: son kullanılan iki pencere arasında geçer.", &[(0x12, 0x38, false), (0x09, 0x0F, false)]),
     (ikon::SELECT_WINDOW, "Açık pencereler", "Windows + Tab: hepsini gösterir, istediğine tıkla.", &[(0x5B, 0x5B, true), (0x09, 0x0F, false)]),
     (ikon::GRID_VIEW, "Başlat menüsü", "Windows tuşu", &[(0x5B, 0x5B, true)]),
     (ikon::DESKTOP_WINDOWS, "Masaüstünü göster", "Windows + D", &[(0x5B, 0x5B, true), (0x44, 0x20, false)]),
     (ikon::FOLDER_OPEN, "Dosya Gezgini", "Windows + E", &[(0x5B, 0x5B, true), (0x45, 0x12, false)]),
     (ikon::MONITORING, "Görev Yöneticisi", "Ctrl + Alt + Del yerine bunu kullan: o tuşları Windows yalnızca kendi bilgisayarında çalıştırır.", &[(0x11, 0x1D, false), (0x10, 0x2A, false), (0x1B, 0x01, false)]),
+    (ikon::KEYBOARD, "Ekran klavyesi", "Windows + Ctrl + O: aynı düğme hem açar hem kapatır. Tuşlarına tıklamak için karşıdaki CemoDesk yönetici olarak açık olmalı.", &[(0x5B, 0x5B, true), (0x11, 0x1D, false), (0x4F, 0x18, false)]),
 ];
 
 /// Once hepsi sirayla basilir, sonra tersten birakilir.
@@ -731,7 +732,7 @@ impl ChatBox {
             }
             ui.with_layout(egui::Layout::top_down(side), |ui| {
                 let fresh = self.new.is_some_and(|n| n.1.elapsed() < Duration::from_secs(6));
-                if fresh && talk.total > self.seen && let Some((from, text)) = talk.lines.last() {
+                if fresh && talk.total > self.seen && let Some((from, text, _)) = talk.lines.last() {
                     egui::Frame::new().fill(look::CARD().gamma_multiply(0.94)).corner_radius(10).inner_margin(egui::Margin::symmetric(12, 7)).show(ui, |ui| {
                         ui.set_max_width(270.0);
                         ui.label(look::txt(if from.is_empty() { text.clone() } else { format!("{from}: {text}") }, 14.0));
@@ -1071,7 +1072,7 @@ impl App {
                 }
                 if r.members().is_empty() && let Some(w) = r.waiting().first() {
                     r.answer(w.1, true);
-                    r.say("Zeynep", "hoş geldin, bossa 10 dk var");
+                    r.say("Zeynep", "hoş geldin 👋 birazdan başlıyoruz");
                 }
             }
             if demo == "rehber" && self.sh.guide.who().is_empty() {
@@ -4518,7 +4519,7 @@ impl App {
         if room.is_none() && std::env::var("CEMOTEX_SOHBETSIZ").is_err() && self.t.chat.new.is_none_or(|n| n.0 < 2) && self.t.chat.draft.is_empty() {
             self.t.chat.draft = " ".into();
             let _ = tx.send(ToHost::Chat("selam, ses ayarına bakıyorum".into()));
-            let _ = tx.send(ToHost::Chat("şimdi oldu mu?".into()));
+            let _ = tx.send(ToHost::Chat("şimdi oldu mu? 🎧👍".into()));
         }
         #[cfg(feature = "onizleme")]
         if std::env::var("CEMOTEX_KAYIT").is_ok() && !may_record && self.t.sh.lock().view.as_mut().is_some_and(|v| v.asked == net::Asked::No && { v.asked = net::Asked::Waiting; true }) {
@@ -5270,6 +5271,52 @@ mod tests {
         frame(click(picture));
         frame(vec![]);
         assert!(!ctx.text_edit_focused(), "goruntuye tiklayinca kontrol donmedi");
+    }
+
+    /// Secilebilen her emoji Windows'un yazi tipinden renkli cizilir; yazi ve rakam etkilenmez.
+    #[test]
+    fn emojis_are_in_colour() {
+        let ctx = egui::Context::default();
+        look::setup(&ctx);
+        let _ = ctx.run_ui(Default::default(), |ui| {
+            let glyphs = |t: &str| ui.painter().layout_no_wrap(t.into(), egui::FontId::proportional(20.0), Color32::WHITE).rows.iter().flat_map(|r| r.row.glyphs.clone()).collect::<Vec<_>>();
+            for e in look::EMOJI {
+                let g = glyphs(e);
+                assert!(g.iter().any(|g| g.is_color && !g.uv_rect.is_nothing()), "{e} renksiz ya da yok");
+            }
+            assert!(glyphs("Ağaç 123 #*").iter().all(|g| !g.is_color));
+        });
+    }
+
+    /// Emoji imlecin oldugu yere girer, secili yazinin yerini alir; sonra yazilan onun arkasindan surer.
+    #[test]
+    fn emoji_lands_at_the_cursor() {
+        use egui::text::{CCursor, CCursorRange};
+        let ctx = egui::Context::default();
+        let id = egui::Id::unique("taslak");
+        let mut d = String::from("çok güzel");
+        look::put_at_cursor(&ctx, id, &mut d, "🎉");
+        assert_eq!(d, "çok güzel🎉");
+        let at = |a, b| {
+            let mut st = egui::text_edit::TextEditState::default();
+            st.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(a), CCursor::new(b))));
+            st.store(&ctx, id);
+        };
+        at(3, 3);
+        look::put_at_cursor(&ctx, id, &mut d, "👍");
+        look::put_at_cursor(&ctx, id, &mut d, "👍");
+        assert_eq!(d, "çok👍👍 güzel🎉");
+        at(5, 0);
+        look::put_at_cursor(&ctx, id, &mut d, "😀");
+        assert_eq!(d, "😀 güzel🎉");
+        // Kutu temizlendikten sonra eski imlec tasmaz; sinir asilmaz.
+        d.clear();
+        at(50, 90);
+        look::put_at_cursor(&ctx, id, &mut d, "✅");
+        assert_eq!(d, "✅");
+        d = "a".repeat(proto::MAX_CHAT);
+        look::put_at_cursor(&ctx, id, &mut d, "✅");
+        assert_eq!(d.chars().count(), proto::MAX_CHAT);
     }
 
     #[test]

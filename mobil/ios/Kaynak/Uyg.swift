@@ -2,7 +2,17 @@ import Network
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct Satir: Decodable, Hashable { var kim: String; var yazi: String; var ben: Bool }
+struct Satir: Decodable, Hashable {
+    var kim: String
+    var yazi: String
+    var ben: Bool
+    /// Geldigi an, 1970'ten beri saniye.
+    var an = 0
+    private static let tr = Locale(identifier: "tr_TR")
+    private var tarih: Date { Date(timeIntervalSince1970: TimeInterval(an)) }
+    var saat: String { tarih.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).locale(Self.tr)) }
+    var gun: String { tarih.formatted(.dateTime.day().month(.wide).year().locale(Self.tr)) }
+}
 
 struct Durum: Decodable {
     var surum: UInt64 = .max
@@ -307,7 +317,7 @@ struct Olcum { var kare = 0; var ms = 0; var mbit = 0.0; var toplamMb = 0; var d
         case "kapandi": u.kapandi = true
         case "izle", "kopuk", "kontrol":
             u.d = Durum(hazir: true, asama: e == "kopuk" ? "kopuk" : "izliyor", ad: "Mert (evpc)", ekranlar: 2, ses: true,
-                        sohbet: [Satir(kim: "Mert (evpc)", yazi: "Görüntü geliyor mu?", ben: false), Satir(kim: "Deniz (iPhone)", yazi: "Evet, çok net", ben: true), Satir(kim: "Mert (evpc)", yazi: "Birazdan başlıyorum", ben: false)])
+                        sohbet: [Satir(kim: "Mert (evpc)", yazi: "Görüntü geliyor mu?", ben: false, an: 1_798_900_320), Satir(kim: "Deniz (iPhone)", yazi: "Evet, çok net 👍", ben: true, an: 1_798_900_380), Satir(kim: "Mert (evpc)", yazi: "Birazdan başlıyorum", ben: false, an: 1_798_900_500)])
             if e == "kontrol" {
                 let alt = o["CEMO_ALT"] ?? ""
                 (u.kontrolde, u.rehber, u.yuzey, u.kutu) = (true, true, alt == "dokun" ? 0 : 1, alt == "kutu")

@@ -333,7 +333,7 @@ private struct SohbetAlani: View {
             ScrollViewReader { p in
                 GeometryReader { g in
                     ScrollView {
-                        VStack(spacing: 8) { ForEach(Array(u.d.sohbet.enumerated()), id: \.offset) { i, s in satir(s).id(i) } }.frame(maxWidth: .infinity, minHeight: g.size.height, alignment: .bottom)
+                        VStack(spacing: 8) { ForEach(Array(u.d.sohbet.enumerated()), id: \.offset) { i, s in satir(s, yeniGun: i == 0 || u.d.sohbet[i - 1].gun != s.gun).id(i) } }.frame(maxWidth: .infinity, minHeight: g.size.height, alignment: .bottom)
                     }
                     .scrollDismissesKeyboard(.interactively)
                     .onAppear { p.scrollTo(u.d.sohbet.count - 1, anchor: .bottom) }
@@ -346,10 +346,21 @@ private struct SohbetAlani: View {
             }
         }
     }
-    private func satir(_ s: Satir) -> some View {
+    @ViewBuilder private func satir(_ s: Satir, yeniGun: Bool) -> some View {
+        VStack(spacing: 8) {
+            if yeniGun { Text(s.gun).font(.caption).foregroundStyle(r.soluk) }
+            mesaj(s)
+        }
+    }
+    private func mesaj(_ s: Satir) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             if u.d.oda, !s.ben, !s.kim.isEmpty { Text(s.kim).font(.caption).foregroundStyle(r.soluk).padding(.leading, 12) }
-            Text(s.yazi).font(.subheadline).foregroundStyle(s.ben ? .white : s.kim.isEmpty ? r.soluk : r.yazi).padding(.horizontal, 14).padding(.vertical, 9)
+            HStack(alignment: .lastTextBaseline, spacing: 8) {
+                Text(s.yazi).font(.subheadline).foregroundStyle(s.ben ? .white : s.kim.isEmpty ? r.soluk : r.yazi)
+                Text(s.saat).font(.caption2).foregroundStyle(s.ben ? Color.white.opacity(0.85) : r.soluk).fixedSize()
+            }
+            .accessibilityElement(children: .combine)
+            .padding(.horizontal, 14).padding(.vertical, 9)
                 .background(s.ben ? r.mavi : s.kim.isEmpty ? .clear : r.yumusak, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
         .frame(maxWidth: 280, alignment: s.ben ? .trailing : .leading).frame(maxWidth: .infinity, alignment: s.ben ? .trailing : s.kim.isEmpty ? .center : .leading)

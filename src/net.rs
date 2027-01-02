@@ -115,10 +115,13 @@ pub enum Decision { Control, ViewOnly, Reject }
 /// `asks`: karsidaki surum kontrolu baglandiktan sonra isteyebiliyor.
 pub struct Pending { pub by_code: bool, pub asks: bool, pub since: Instant, pub name: String, pub id: EndpointId, pub reply: Option<oneshot::Sender<Decision>> }
 
-/// Bir sohbetin son satirlari. (kimden, yazi); kimden bos ise bildirim.
+/// (kimden, yazi, geldigi an); kimden bos ise bildirim.
+pub type Said = (String, String, crate::history::At);
+
+/// Bir sohbetin son satirlari.
 #[derive(Clone, Default)]
 pub struct Talk {
-    pub lines: Arc<Vec<(String, String)>>,
+    pub lines: Arc<Vec<Said>>,
     /// Bugune kadar gelen satir sayisi.
     pub total: usize,
 }
@@ -126,7 +129,7 @@ pub struct Talk {
 impl Talk {
     pub fn push(&mut self, from: String, text: String) {
         let c = Arc::make_mut(&mut self.lines);
-        c.push((from, text));
+        c.push((from, text, crate::history::At::now()));
         if c.len() > crate::room::MAX_LINES {
             c.remove(0);
         }
@@ -1083,6 +1086,7 @@ async fn host(sh: &Arc<Shared>, door: &Connection, seat: crate::safe::Seat) -> R
                 continue;
             };
             let stale = || !control.load(SeqCst) || hold.era.load(SeqCst) != era;
+            let text = matches!(m, ToHost::Text(_));
             let list = match m {
                 // Ekran ve izin durumuna bakilmaz.
                 ToHost::ReleaseAll => {
@@ -1110,14 +1114,19 @@ async fn host(sh: &Arc<Shared>, door: &Connection, seat: crate::safe::Seat) -> R
                 ToHost::Text(t) => crate::input::typed(&t),
                 m => vec![m],
             };
+            let mut next = Instant::now();
             for m in list {
+                let press = matches!(m, ToHost::Key { down: true, .. });
                 // Sira uzadiysa ya da "hepsini birak" bekliyorsa oyalanilmaz.
                 loop {
-                    let wait = inj.early(&m);
+                    let wait = inj.early(&m).max(if text && press { next.saturating_duration_since(Instant::now()) } else { Duration::ZERO });
                     if wait.is_zero() || stale() || hold.hurry.load(SeqCst) > 0 || hrx.len() > 128 {
                         break;
                     }
                     tokio::select! { _ = tokio::time::sleep(wait) => {} _ = hold.bell.notified() => {} }
+                }
+                if press {
+                    next = Instant::now() + crate::input::STEP;
                 }
                 // Yazarken izin kapandi ya da baska pencereye gecildi: kalani yazilmaz (sifre sohbete gitmesin).
                 if stale() || aim.is_some_and(|a| matches!(m, ToHost::Key { down: true, .. } | ToHost::Text(_)) && !crate::input::still(a)) {
@@ -2371,7 +2380,7 @@ pub(crate) mod tests {
         h.lock().host.as_ref().unwrap().say.send((true, "selam".into())).unwrap();
         let (a, b) = (|| h.lock().host.as_ref().unwrap().talk.lock().unwrap().lines.to_vec(), || v.lock().view.as_ref().unwrap().talk.lines.to_vec());
         until("sohbet", || a().len() == 2 && b().len() == 2).await;
-        let mut l = a();
+        let mut l: Vec<_> = a().into_iter().map(|l| (l.0, l.1)).collect();
         l.sort();
         assert_eq!(l, [("Ev".to_string(), "selam".to_string()), ("Misafir".into(), "merhaba".into())]);
         (0..40).for_each(|_| tx.send(ToHost::Chat("yagmur".into())).unwrap());

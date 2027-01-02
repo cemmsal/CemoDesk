@@ -398,12 +398,13 @@ dependencies = [
 
 [[package]]
 name = "cemodesk"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "anyhow",
  "argon2",
  "bytes",
  "eframe",
+ "epaint",
  "iroh",
  "n0-future",
  "nnnoiseless",
@@ -1465,6 +1466,7 @@ dependencies = [
  "hashbrown",
  "log",
  "peniko",
+ "png",
  "skrifa",
  "smallvec",
  "vello_common",
@@ -4950,6 +4952,7 @@ dependencies = [
  "guillotiere",
  "log",
  "peniko",
+ "png",
  "smallvec",
  "thiserror 2.0.28",
 ]
@@ -4965,6 +4968,7 @@ dependencies = [
  "fearless_simd_macros",
  "glifo",
  "hashbrown",
+ "png",
  "vello_common",
 ]
 

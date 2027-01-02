@@ -269,7 +269,6 @@ private fun Numara() {
     val r = LocalRenk.current
     val ctx = LocalContext.current
     var n by rememberSaveable { mutableStateOf("") }
-    var sifreli by rememberSaveable { mutableStateOf(false) }
     var sifre by remember { mutableStateOf("") }
     var uyari by remember { mutableStateOf(false) }
     val koy = { s: String -> n = s.filter { it in '0'..'9' }.take(14); uyari = false }
@@ -284,9 +283,9 @@ private fun Numara() {
         }
         if (n.length > 10) Yazi("Numara en fazla 10 hane olur.", Modifier.fillMaxWidth(), 14.sp, r.uyari, orta = true)
         if (uyari) Yazi("Kopyaladığın yazıda numara bulamadım.", Modifier.fillMaxWidth(), 14.sp, r.uyari, orta = true)
-        if (sifreli) Alan(sifre, { sifre = it.take(64) }, "Sana verdiği şifre", Modifier.fillMaxWidth(), orta = true, tus = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
-        Dugme("Bağlan", Modifier.fillMaxWidth(), acik = n.length in 9..10) { Uyg.izle(n, if (sifreli) sifre.trim() else "", ""); n = ""; sifre = "" }
-        Dugme(if (sifreli) "Şifresiz bağlan" else "Şifre de verdiyse ekle", Modifier.fillMaxWidth(), Color.Transparent, r.simge, boy = 46.dp) { sifreli = !sifreli; sifre = "" }
+        Alan(sifre, { sifre = it.take(64) }, "Şifre (isteğe bağlı)", Modifier.fillMaxWidth(), orta = true, tus = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
+        Yazi("Arkadaşın şifre verdiyse yaz, onay beklemeden girersin.", Modifier.fillMaxWidth(), 13.sp, r.soluk, orta = true)
+        Dugme("Bağlan", Modifier.fillMaxWidth(), acik = n.length in 9..10) { Uyg.izle(n, sifre.trim(), ""); n = ""; sifre = "" }
     }
     Kart(ic = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 6.dp)) {
         Bilgi(Simge.kilit, "Karşı taraf onaylar", "Kabul edene kadar ekranı göremezsin.")

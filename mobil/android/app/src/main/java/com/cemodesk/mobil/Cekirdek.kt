@@ -25,6 +25,7 @@ object Cekirdek {
     const val KISAYOL = 16
     const val KOPYALA = 17
     const val KONTROLDE = 18
+    const val TUS_TUT = 19
 
     external fun hazirla(ctx: Context)
     external fun yeniAnahtar(): ByteArray?

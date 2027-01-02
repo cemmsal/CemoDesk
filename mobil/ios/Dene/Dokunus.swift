@@ -129,12 +129,11 @@ final class Dokunus: XCTestCase {
         XCTAssertFalse(b.isEnabled)
         n.typeText(XCUIKeyboardKey.delete.rawValue + XCUIKeyboardKey.delete.rawValue)
         olsun("silince duzelmedi") { b.isEnabled }
-        bas("Şifre de verdiyse ekle")
-        let s = u.textFields["Sana verdiği şifre"]
+        // Sifre kutusu hep aciktir ve bos birakilabilir.
+        let s = u.textFields["Şifre (isteğe bağlı)"]
         gor(s)
         s.tap(); s.typeText("gizli1")
-        bas("Şifresiz bağlan")
-        git(s)
+        XCTAssertTrue(b.isEnabled)
         b.tap()
         gor(yazi("Bağlantı yok"))
         bas("Ana ekran")
@@ -192,14 +191,24 @@ final class Dokunus: XCTestCase {
 
     // MARK: kontrol
 
+    /// Ozel tus: bir kez basilir, parmak kalkinca bir kez birakilir.
+    private func tusaBas(_ ad: String, _ n: Int, sure: TimeInterval = 0, satir: UInt = #line) {
+        let e = d(ad)
+        gor(e, ad, satir: satir)
+        if sure > 0 { e.press(forDuration: sure) } else { e.tap() }
+        izde("tusTut:\(n + 256) tusTut:\(n)", satir: satir)
+    }
+
     func testKontrolMenusu() {
         ac("kontrol")
         gor(d("Klavye"))
         bas("Tuşlar")
-        bas("Enter")
-        izde("tus:6")
-        bas("F5")
-        izde("tus:22")
+        tusaBas("Enter", 6)
+        tusaBas("F5", 22)
+        // Oka basili tutmak art arda basmak degildir: karakter takilmadan yurur.
+        let once = emirler("tus").count
+        tusaBas("Sağ ok", 11, sure: 1.5)
+        XCTAssertEqual(emirler("tus").count, once + 2, iz)
         bas("Ctrl")
         izde("tut:0")
         bas("Tuşları kapat")
@@ -209,6 +218,13 @@ final class Dokunus: XCTestCase {
         bas("Eylemler")
         bas("Masaüstünü göster")
         izde("kisayol:2")
+        bas("Eylemler")
+        bas("Ekran klavyesi")
+        izde("kisayol:8")
+        bas("Eylemler")
+        bas("Monitör 2")
+        izde("ekran:1")
+        disinaDokun()
         bas("Bitir")
         bas("Devam et")
         gor(d("Klavye"))
@@ -284,8 +300,7 @@ final class Dokunus: XCTestCase {
             XCTAssertTrue(u.frame.contains(d(ad).frame), "\(ad) ekrandan tasiyor")
         }
         bas("Tuşlar")
-        bas("Esc")
-        izde("tus:4")
+        tusaBas("Esc", 4)
         bas("Dikey")
         olsun("dikeye donmedi") { u.frame.height > u.frame.width }
         bas("Tuşları kapat")
@@ -315,6 +330,7 @@ final class Dokunus: XCTestCase {
     }
 
     /// Yazilar dugmelere ve satirlara sigiyor mu ("sad..." gibi kesilme olmasin).
+    /// Apple'in "yazi buyutulurse kesilebilir" uyarisi yalnizca not edilir: o an kesik olan bir sey yoktur.
     func testYaziKesilmiyor() throws {
         var bulgu: [String] = []
         for e in ["ana", "bos", "numara", "ayar", "ad", "onay", "soru", "kapandi", "izle", "kontrol"] {
@@ -322,6 +338,7 @@ final class Dokunus: XCTestCase {
             RunLoop.current.run(until: Date() + 1)
             try u.performAccessibilityAudit(for: .textClipped) { s in
                 let ad = s.element?.label ?? "?"
+                if s.detailedDescription.contains("at larger Dynamic Type") { print("CEMO not \(e): \(ad)"); return true }
                 bulgu.append("\(e): \(ad) | \(s.element.map { "\($0.frame)" } ?? "-") | \(s.detailedDescription)")
                 let r = XCTAttachment(screenshot: s.element?.screenshot() ?? self.u.screenshot())
                 r.name = "kesik-\(e)-\(ad)"; r.lifetime = .keepAlways

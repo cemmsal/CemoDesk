@@ -22,6 +22,8 @@ const DONUS: Duration = Duration::from_secs(3);
 const YEREL: Duration = Duration::from_millis(700);
 /// "Telefona kopyala" cevabi bu sure icinde gelmezse sonradan gelen pano alinmaz.
 const PANO: Duration = Duration::from_millis(2500);
+/// Basili tutulan tus gercek klavyedeki gibi once bekler, sonra birakilmadan yinelenir.
+const YINELE: (Duration, Duration) = (Duration::from_millis(400), Duration::from_millis(40));
 /// Yayin modu: yalnizca izleyene en iyi goruntu.
 pub const WATCH: u8 = 4;
 
@@ -30,7 +32,8 @@ pub const WATCH: u8 = 4;
 pub enum Asama { #[default] Bos, Ariyor, /** Numaranin sahibi gosterildi, sifre henuz gitmedi. */ Soru, Onay, Izliyor, Kopuk, Bitti }
 
 #[derive(Serialize, Clone)]
-pub struct Satir { pub kim: String, pub yazi: String, pub ben: bool }
+/// `an`: telefona geldigi an (1970'ten beri saniye); saatini arayuz kendi bolgesine gore yazar.
+pub struct Satir { pub kim: String, pub yazi: String, pub ben: bool, pub an: u64 }
 
 #[derive(Serialize, Clone, Default)]
 pub struct Durum {
@@ -128,11 +131,16 @@ pub struct Ic {
     /// Son gonderdigim imlec yeri, 0..1.
     yerel: Mutex<Option<(f32, f32, Instant)>>,
     pano: Mutex<(Option<Instant>, String)>,
-    /// Basili fare dugmeleri ve her biriyle birlikte basilan Ctrl, Shift, Alt: dugme kalkinca ayni tuslar birakilir.
-    basili: Mutex<[Option<u8>; 3]>,
+    /// Basili fare dugmeleri ve tuslar, her biriyle birlikte basilan Ctrl, Shift, Alt (kalkinca ayni tuslar birakilir) ve basisin sirasi.
+    basili: Mutex<Vec<(Bas, u8, u32)>>,
+    bas_say: AtomicU32,
     /// Kontrol ekrani acik.
     kontrolde: AtomicBool,
 }
+
+/// Parmak kalkana kadar karsida basili duran.
+#[derive(Clone, Copy, PartialEq)]
+enum Bas { Dugme(u8), Tus(u8) }
 
 fn kilit<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -176,25 +184,37 @@ impl Ic {
     }
     /// 0 sol, 1 sag, 2 orta.
     fn dugme(&self, button: u8, down: bool) {
-        if !self.izinli() { return }
-        // Ctrl ile tiklama: dugmeden once basilir, birakinca birakilir. Oteki dugmenin de tuttugu tusa dokunulmaz.
+        if button < 3 { self.bas(Bas::Dugme(button), down); }
+    }
+    /// Basar ya da birakir. Donen: yeni basisin sirasi.
+    fn bas(&self, b: Bas, down: bool) -> Option<u32> {
+        if !self.izinli() { return None }
+        let m = match b { Bas::Dugme(button) => ToHost::Button { button, down }, Bas::Tus(n) => tus(n, down) };
+        // Ctrl ile tiklama: dugmeden once basilir, birakinca birakilir. Otekilerin de tuttugu tusa dokunulmaz.
         let t = kilit(&self.st).tutulan;
-        let t = {
-            let mut b = kilit(&self.basili);
-            let Some(x) = b.get_mut(button as usize) else { return };
-            let t = match (down, *x) { (true, None) => t, (false, Some(t)) => t, _ => return };
-            *x = None;
-            let t2 = t & !b.iter().flatten().fold(0, |a, v| a | v);
-            b[button as usize] = down.then_some(t);
-            t2
-        };
-        let ek = (0..3).filter(|i| t >> i & 1 == 1).map(|i| tus(i, down)).collect::<Vec<_>>();
+        let mut l = kilit(&self.basili);
+        let t = match (down, l.iter().position(|x| x.0 == b)) { (true, None) => t, (false, Some(i)) => l.swap_remove(i).1, _ => return None };
+        let t2 = t & !l.iter().fold(0, |a, x| a | x.1);
+        let ek = (0..3).filter(|i| t2 >> i & 1 == 1).map(|i| tus(i, down)).collect::<Vec<_>>();
+        // Kilit altinda yollanir: yineleme, birakmadan sonra tusa yeniden basamaz.
         if down {
-            self.girdi(ek.into_iter().chain([ToHost::Button { button, down }]));
+            let no = self.bas_say.fetch_add(1, SeqCst);
+            l.push((b, t, no));
+            self.girdi(ek.into_iter().chain([m]));
+            Some(no)
         } else {
-            self.girdi([ToHost::Button { button, down }].into_iter().chain(ek));
+            self.girdi([m].into_iter().chain(ek));
+            drop(l);
             self.tutulan();
+            None
         }
+    }
+    /// Ayni basis suruyorsa tusu yineler.
+    fn yinele(&self, n: u8, no: u32) -> bool {
+        let l = kilit(&self.basili);
+        let var = l.iter().any(|x| x.0 == Bas::Tus(n) && x.2 == no) && self.izinli();
+        if var { self.yolla(tus(n, true)) }
+        var
     }
     fn uygula(&self, i: Is) {
         match i {
@@ -208,7 +228,7 @@ impl Ic {
     /// Basili ne varsa biraktirir; yarim kalan hareket ve beklenen pano da unutulur.
     fn birak(&self) {
         let _ = kilit(&self.el).birak();
-        *kilit(&self.basili) = [None; 3];
+        kilit(&self.basili).clear();
         *kilit(&self.pano) = (None, String::new());
         self.tutulan();
         self.yolla(ToHost::ReleaseAll);
@@ -253,8 +273,12 @@ const TUSLAR: [(u16, u16, bool); 32] = [
     (0x2D, 0x52, true), (0x14, 0x3A, false),
 ];
 /// Buyuk harf ve rakamlar kendi kodlariyla yazilir. Sira: kopru.rs.
-const KISAYOL: [&[u8]; 8] = [&[2, 5], &[0, 1, 4], &[3, b'D'], &[0, b'C'], &[0, b'V'], &[0, b'X'], &[0, b'Z'], &[0, b'Y']];
+const KISAYOL: [&[u8]; 9] = [&[2, 5], &[0, 1, 4], &[3, b'D'], &[0, b'C'], &[0, b'V'], &[0, b'X'], &[0, b'Z'], &[0, b'Y'], &[3, 0, b'O']];
 
+/// Listedeki bir tus, buyuk harf ya da rakam.
+fn gecerli(n: u8) -> bool {
+    (n as usize) < TUSLAR.len() || n.is_ascii_uppercase() || n.is_ascii_digit()
+}
 fn tus(n: u8, down: bool) -> ToHost {
     let (vk, scan, ext) = TUSLAR.get(n as usize).copied().unwrap_or((n as u16, 0, false));
     ToHost::Key { vk, scan, ext, down }
@@ -518,19 +542,31 @@ impl Izleyici {
     /// Bir tusa basip birakir; tutulanlar onunla birlikte basilir.
     /// `ek`: gercek klavyede birlikte basilan Ctrl, Shift, Alt (bit 0, 1, 2). `n` buyuk harf ya da rakam da olabilir.
     pub fn bas(&self, n: u8, ek: u8) {
-        if (n as usize) < TUSLAR.len() || n.is_ascii_uppercase() || n.is_ascii_digit() {
+        if gecerli(n) {
             let mut t = self.ic.tutulan();
             t.extend((0..3).filter(|i| ek >> i & 1 == 1 && !t.contains(i)).collect::<Vec<_>>());
             t.push(n);
             self.birlikte(&t);
         }
     }
+    /// Tus parmak kalkana kadar karsida basili durur: oyunda kosmak, metinde ilerlemek gercek klavyedeki gibidir.
+    pub fn tus_tut(&self, n: u8, down: bool) {
+        if n < 3 || !gecerli(n) { return }
+        let Some(no) = self.ic.bas(Bas::Tus(n), down) else { return };
+        // Win, Esc, PrtSc ve CapsLock'un yinelenmesi ise yaramaz.
+        if matches!(n, 3 | 4 | 17 | 31) { return }
+        let ic = self.ic.clone();
+        self.rt.spawn(async move {
+            tokio::time::sleep(YINELE.0).await;
+            while ic.yinele(n, no) { tokio::time::sleep(YINELE.1).await }
+        });
+    }
     pub fn kisayol(&self, n: u8) {
         if let Some(l) = KISAYOL.get(n as usize) { self.birlikte(l) }
     }
     fn birlikte(&self, l: &[u8]) {
         // Suruklerken basili tutulan Ctrl, Shift, Alt'a dokunulmaz: dugme kalkinca birakilacak.
-        let b = kilit(&self.ic.basili).iter().flatten().fold(0, |a, v| a | v);
+        let b = kilit(&self.ic.basili).iter().fold(0, |a, x| a | x.1);
         let l: Vec<u8> = l.iter().copied().filter(|n| *n > 2 || b >> n & 1 == 0).collect();
         self.ic.girdi(l.iter().map(|n| tus(*n, true)).chain(l.iter().rev().map(|n| tus(*n, false))));
     }
@@ -835,7 +871,7 @@ async fn oturum(ic: &Arc<Ic>, ep: &Endpoint, hedef: &Hedef, ad: &str, sifre: &st
                 }
                 ToViewer::Chat { from, text } => {
                     let (kim, yazi) = (if from.is_empty() { from } else { clean_name(&from) }, clean_text(&text));
-                    ic.guncelle(|d| satir(d, Satir { ben: !kim.is_empty() && if d.oda { kim == ad } else { kim != d.ad }, kim, yazi }));
+                    ic.guncelle(|d| satir(d, Satir { ben: !kim.is_empty() && if d.oda { kim == ad } else { kim != d.ad }, kim, yazi, an: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_secs()) }));
                 }
                 ToViewer::Room { names, left, hidden, epoch, .. } if oda => {
                     ic.nesil.store(epoch as u32, SeqCst);
@@ -1054,6 +1090,42 @@ mod tests {
         i.kopyala();
         i.tut(1);
         assert!(kilit(&i.ic.pano).0.is_none() && kilit(&i.ic.st).tutulan == 0 && gidenler(&mut rx).is_empty());
+    }
+
+    /// Basili tutulan tus arada birakilmadan yinelenir, parmak kalkinca bir kez birakilir ve yineleme durur.
+    #[test]
+    fn held_key_stays_down_until_the_finger_lifts() {
+        let i = Izleyici::new(yeni_anahtar(), "Ali", "tel").unwrap();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        *kilit(&i.ic.tx) = Some(tx);
+        i.ic.kontrolde.store(true, SeqCst);
+        i.ic.guncelle(|d| (d.asama, d.kontrol) = (Asama::Izliyor, true));
+        // Kisa dokunus: bir basis, bir birakis; ikinci basis sayilmaz.
+        i.tus_tut(9, true);
+        i.tus_tut(9, true);
+        i.tus_tut(9, false);
+        i.tus_tut(9, false);
+        assert_eq!(gidenler(&mut rx), ["25+", "25-"]);
+        // Ctrl ile uzun basis. Eski dokunusun yinelemesi karismaz.
+        i.tut(0);
+        i.tus_tut(11, true);
+        std::thread::sleep(YINELE.0 + YINELE.1 * 6);
+        i.tus_tut(11, false);
+        let l = gidenler(&mut rx);
+        let n = l.len();
+        assert!(n >= 6 && l[..2] == ["11+", "27+"] && l[n - 2..] == ["27-", "11-"] && l[2..n - 2].iter().all(|x| x == "27+"), "{l:?}");
+        std::thread::sleep(YINELE.1 * 4);
+        assert!(gidenler(&mut rx).is_empty() && kilit(&i.ic.st).tutulan == 0);
+        // F tuslari da basili kalir; Win yinelenmez. Ekran kapaninca hepsi biter.
+        i.tus_tut(3, true);
+        i.tus_tut(12, true);
+        i.tus_tut(1, true);
+        i.tus_tut(200, true);
+        assert_eq!(gidenler(&mut rx), ["5b+", "28+"]);
+        i.kontrolde(false);
+        std::thread::sleep(YINELE.0 + YINELE.1 * 3);
+        assert_eq!(gidenler(&mut rx).iter().filter(|x| *x != "?").collect::<Vec<_>>(), ["birak"]);
+        assert!(kilit(&i.ic.basili).is_empty());
     }
 
     /// Birakinca beklenen pano da unutulur: sonraki baglantinin panosu telefona alinmaz.

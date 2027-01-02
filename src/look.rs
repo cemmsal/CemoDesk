@@ -434,8 +434,16 @@ pub fn setup(ctx: &Context) {
     let mut f = FontDefinitions::default();
     let fallback = f.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
     let dir = std::env::var("WINDIR").unwrap_or("C:\\Windows".into());
+    // Renkli emoji Windows'un kendi yazi tipinden cizilir; programa resim eklenmez.
+    let emoji = std::fs::read(format!("{dir}\\Fonts\\seguiemj.ttf")).is_ok_and(|b| {
+        f.font_data.insert("emoji".into(), Arc::new(FontData::from_owned(b)));
+        true
+    });
     for (name, file, fam) in [("segoe", "segoeui.ttf", FontFamily::Proportional), ("segoe-bold", "seguisb.ttf", bold())] {
         let mut list = fallback.clone();
+        if emoji {
+            list.insert(0, "emoji".into());
+        }
         if let Ok(b) = std::fs::read(format!("{dir}\\Fonts\\{file}")) {
             f.font_data.insert(name.into(), Arc::new(FontData::from_owned(b)));
             list.insert(0, name.into());
@@ -706,7 +714,7 @@ fn label(ui: &Ui, r: Rect, name: &str, mic: bool) {
 }
 
 /// Kucuk sohbet kutusu. Gonderilen yaziyi dondurur.
-pub fn chat(ui: &mut Ui, lines: &[(String, String)], draft: &mut String, height: f32, empty: &str) -> Option<String> {
+pub fn chat(ui: &mut Ui, lines: &[crate::net::Said], draft: &mut String, height: f32, empty: &str) -> Option<String> {
     Frame::new().fill(FIELD()).corner_radius(14).inner_margin(10).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ScrollArea::vertical().max_height(height).min_scrolled_height(height).auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
@@ -714,22 +722,33 @@ pub fn chat(ui: &mut Ui, lines: &[(String, String)], draft: &mut String, height:
             if lines.is_empty() {
                 ui.label(dim(empty));
             }
-            for (from, text) in lines {
-                if from.is_empty() {
-                    ui.label(dim(text).size(12.5));
-                } else {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing.x = 5.0;
-                        ui.label(strong(format!("{from}:"), 14.0));
-                        ui.label(txt(text, 14.0));
-                    });
+            let mut old: Option<&crate::net::Said> = None;
+            for line in lines {
+                let (from, text, at) = line;
+                if old.is_none_or(|o| !o.2.same_day(at)) {
+                    ui.vertical_centered(|ui| ui.label(dim(at.date()).size(12.0)));
                 }
+                if from.is_empty() {
+                    ui.label(dim(format!("{}  {text}", at.clock())).size(12.5));
+                } else {
+                    // Ayni kisinin ayni dakikada yazdiklari tek basligin altinda durur.
+                    if old.is_none_or(|o| (&o.0, o.2) != (from, *at)) {
+                        ui.add_space(3.0);
+                        ui.allocate_ui_with_layout(vec2(ui.available_width(), 18.0), Layout::right_to_left(Align::Center), |ui| {
+                            ui.label(dim(at.clock()).size(12.0));
+                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(Label::new(strong(from, 13.5)).truncate()));
+                        });
+                    }
+                    ui.label(txt(text, 14.0));
+                }
+                old = Some(line);
             }
         });
     });
     let (r, press) = ui.horizontal(|ui| {
-        let w = ui.available_width() - 38.0 - ui.spacing().item_spacing.x - 2.0;
+        let w = ui.available_width() - 2.0 * (38.0 + ui.spacing().item_spacing.x) - 2.0;
         let r = field(ui, draft, "Mesaj yaz", w);
+        emojis(ui, draft, r.id);
         (r, round(ui, ikon::SEND, false, true, "Gönder").clicked())
     }).inner;
     if draft.chars().count() > crate::proto::MAX_CHAT {
@@ -741,6 +760,55 @@ pub fn chat(ui: &mut Ui, lines: &[(String, String)], draft: &mut String, height:
         return Some(t).filter(|t| !t.is_empty());
     }
     None
+}
+
+/// Her dilde anlasilan, Windows 10'un yazi tipinde bulunan isaretler.
+pub const EMOJI: [&str; 32] = [
+    "😀", "😂", "🤣", "😊", "😍", "😘", "😎", "😉", "🤔", "😅", "😢", "😭", "😡", "😱", "😴", "🙄",
+    "👍", "👎", "👏", "🙏", "👋", "💪", "👌", "🤝", "💙", "🔥", "🎉", "🌟", "✅", "❌", "🍵", "🎮",
+];
+
+/// Mesaj kutusunun yanindaki emoji dugmesi: secilen, imlecin oldugu yere girer.
+fn emojis(ui: &mut Ui, draft: &mut String, edit: Id) {
+    let b = round(ui, ikon::SENTIMENT_VERY_SATISFIED, false, true, "Emoji");
+    #[cfg(feature = "onizleme")]
+    if std::env::var("CEMOTEX_EMOJI").is_ok() {
+        eframe::egui::Popup::open_id(ui.ctx(), eframe::egui::Popup::default_response_id(&b));
+    }
+    let card = Frame::new().fill(CARD()).stroke(Stroke::new(1.0, LINE())).corner_radius(16).inner_margin(10);
+    eframe::egui::Popup::menu(&b).gap(10.0).close_behavior(eframe::egui::PopupCloseBehavior::CloseOnClickOutside).frame(card).show(|ui| {
+        ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+        for row in EMOJI.chunks(8) {
+            ui.horizontal(|ui| for e in row {
+                let (r, res) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::click());
+                if res.hovered() || res.has_focus() {
+                    ui.painter().rect_filled(r, 10.0, SOFT());
+                }
+                ui.painter().text(r.center(), Align2::CENTER_CENTER, *e, FontId::proportional(20.0), TEXT());
+                res.widget_info(|| WidgetInfo::labeled(Role::Button, true, *e));
+                if res.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                    put_at_cursor(ui.ctx(), edit, draft, e);
+                }
+            });
+        }
+    });
+}
+
+pub(crate) fn put_at_cursor(ctx: &Context, edit: Id, draft: &mut String, e: &str) {
+    use eframe::egui::text::{CCursor, CCursorRange};
+    let n = draft.chars().count();
+    if n + e.chars().count() > crate::proto::MAX_CHAT {
+        return;
+    }
+    let mut st = eframe::egui::text_edit::TextEditState::load(ctx, edit).unwrap_or_default();
+    let (a, b) = st.cursor.char_range().map_or((n, n), |r| {
+        let [a, b] = r.sorted_cursors();
+        (a.index.0.min(n), b.index.0.min(n))
+    });
+    *draft = draft.chars().take(a).chain(e.chars()).chain(draft.chars().skip(b)).collect();
+    st.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(a + e.chars().count()))));
+    st.store(ctx, edit);
+    ctx.memory_mut(|m| m.request_focus(edit));
 }
 
 /// Belirgin ac/kapa anahtari.

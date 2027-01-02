@@ -47,8 +47,8 @@ pub unsafe fn ses(p: *mut i16, kare: usize) -> bool {
 /// 0 bitir, 1 yeni cozucu, 2 duraklat (deger: kac saniye beklensin), 3 surdur, 4 ekran sec, 5 kalite, 6 ag degisti,
 /// 7 ses acik mi, 8 ses duzeyi, 9 evet, dogru kisi (deger: sorunun nesli; hayir icin 0 bitir).
 /// Kontrol: 10 iste, 11 fare konumu (x << 16 | y), 12 dugme (no << 1 | basili), 13 teker (dx << 16 | dy), 14 tus bas birak (birlikte basilan Ctrl, Shift, Alt: bit 8, 9, 10),
-/// 15 Ctrl / Shift / Alt tut, 16 kisayol (Alt+Tab, gorev yoneticisi, masaustu, kopyala, yapistir, kes, geri al, yinele).
-/// 17 telefona kopyala, 18 kontrol ekrani acik mi.
+/// 15 Ctrl / Shift / Alt tut, 16 kisayol (Alt+Tab, gorev yoneticisi, masaustu, kopyala, yapistir, kes, geri al, yinele, ekran klavyesi).
+/// 17 telefona kopyala, 18 kontrol ekrani acik mi, 19 tusu basili tut ya da birak (bit 8: basili).
 /// Tus sirasi: Ctrl Shift Alt Win Esc Tab Enter Geri Delete Sol Yukari Sag Asagi Home End PgUp PgDn PrtSc F1..F12 Insert CapsLock.
 pub fn emir(n: i32, deger: i32) {
     let Some(i) = IZ.get() else { return };
@@ -72,6 +72,7 @@ pub fn emir(n: i32, deger: i32) {
         16 => i.kisayol(deger.clamp(0, 255) as u8),
         17 => i.kopyala(),
         18 => i.kontrolde(deger != 0),
+        19 => i.tus_tut(deger as u8, deger >> 8 & 1 == 1),
         _ => {}
     }
 }

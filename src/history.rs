@@ -17,6 +17,31 @@ pub fn now() -> String {
     format!("{:02}.{:02}.{} {:02}:{:02}", t.wDay, t.wMonth, t.wYear, t.wHour, t.wMinute)
 }
 
+/// Sohbet satirinin geldigi an, bu bilgisayarin saatiyle.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct At { day: (u16, u16, u16), min: u16 }
+impl At {
+    pub fn now() -> Self {
+        let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+        Self { day: (t.wYear, t.wMonth, t.wDay), min: t.wHour * 60 + t.wMinute }
+    }
+    pub fn clock(&self) -> String {
+        format!("{:02}:{:02}", self.min / 60, self.min % 60)
+    }
+    pub fn date(&self) -> String {
+        const MONTH: [&str; 12] = ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"];
+        let (y, m, d) = self.day;
+        format!("{d} {} {y}", MONTH.get(usize::from(m).wrapping_sub(1)).unwrap_or(&""))
+    }
+    pub fn same_day(&self, o: &Self) -> bool {
+        self.day == o.day
+    }
+    #[cfg(test)]
+    pub fn of(day: (u16, u16, u16), h: u16, m: u16) -> Self {
+        Self { day, min: h * 60 + m }
+    }
+}
+
 /// Klasor adinda kullanilabilen, siralanan tarih.
 pub fn stamp() -> String {
     let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
@@ -130,6 +155,14 @@ impl Log {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chat_time_reads_well() {
+        let a = At::of((2027, 1, 2), 9, 5);
+        assert_eq!((a.clock(), a.date()), ("09:05".to_string(), "2 Ocak 2027".to_string()));
+        assert!(a.same_day(&At::of((2027, 1, 2), 23, 59)) && !a.same_day(&At::of((2027, 1, 3), 9, 5)));
+        assert!(!At::now().date().contains("  "));
+    }
 
     #[test]
     fn flood_cannot_erase_traces() {

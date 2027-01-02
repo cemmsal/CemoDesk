@@ -304,7 +304,7 @@ pub struct Room {
     epoch: AtomicU32,
     moods: Mutex<Vec<Mood>>,
     /// (toplam satir, son satirlar)
-    chat: Mutex<(usize, VecDeque<(String, String)>)>,
+    chat: Mutex<(usize, VecDeque<crate::net::Said>)>,
     /// Kareler yalnizca bu kilit altinda dagitilir: iki kaynagin goruntusu karismaz.
     stage: Mutex<Option<Stage>>,
     /// Uyeler ekranda isaret edebilsin mi; cizim yalnizca isaret varken yasar.
@@ -882,16 +882,16 @@ impl Room {
             return; // kapanan odanin sohbeti yeniden dolmasin
         }
         c.0 += 1;
-        c.1.push_back((from.to_string(), text));
+        c.1.push_back((from.to_string(), text, crate::history::At::now()));
         if c.1.len() > MAX_LINES {
             c.1.pop_front();
         }
     }
-    pub fn lines(&self) -> Vec<(String, String)> {
+    pub fn lines(&self) -> Vec<crate::net::Said> {
         guard(&self.chat).1.iter().cloned().collect()
     }
     /// `next`ten sonra yazilanlar.
-    fn news(&self, next: &mut usize) -> Vec<(String, String)> {
+    fn news(&self, next: &mut usize) -> Vec<crate::net::Said> {
         let c = guard(&self.chat);
         let n = c.0.saturating_sub(*next).min(c.1.len());
         *next = c.0;
@@ -1388,7 +1388,7 @@ async fn member(sh: &Arc<Shared>, room: &Arc<Room>, come: Come, slot: tokio::syn
                 cur = p;
                 send(&mut tx, &ToViewer::Cursor(p)).await?;
             }
-            for (from, text) in room.news(&mut next) {
+            for (from, text, _) in room.news(&mut next) {
                 send(&mut tx, &ToViewer::Chat { from, text }).await?;
             }
             let (hidden, by) = stage.map_or((room.dark(), None), |s| (s.2, Some(s.1)));
@@ -2288,7 +2288,7 @@ mod tests {
             tx().send(ToHost::Chat(format!("satir {i}"))).unwrap();
         }
         let lines = || g.lock().view.as_ref().map(|v| v.talk.lines.to_vec()).unwrap_or_default();
-        until("sohbet", 5, || lines().iter().any(|l| l == &("ev 2".to_string(), "satir 0".to_string())) && lines().iter().any(|l| l.0 == "Ev")).await;
+        until("sohbet", 5, || lines().iter().any(|l| (l.0.as_str(), l.1.as_str()) == ("ev 2", "satir 0")) && lines().iter().any(|l| l.0 == "Ev")).await;
         tokio::time::sleep(Duration::from_millis(300)).await;
         let n = room.lines().iter().filter(|l| l.0 == "ev 2").count();
         assert!((5..=7).contains(&n), "sohbet siniri tutmadi: {n}");

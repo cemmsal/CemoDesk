@@ -54,7 +54,7 @@ import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -81,6 +81,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LastBaseline
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -308,10 +309,16 @@ private fun Sohbet(m: Modifier) {
     Column(m, Arrangement.spacedBy(10.dp)) {
         Yazi(if (Uyg.d.oda) "Sohbeti odadaki ${Uyg.d.odadakiler.size} kişi görür" else "Sohbeti yalnızca ikiniz görürsünüz", Modifier.fillMaxWidth(), 13.sp, r.soluk, orta = true, satir = 1)
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), reverseLayout = true, verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom)) {
-            items(Uyg.d.sohbet.asReversed()) { s ->
+            val l = Uyg.d.sohbet.asReversed()
+            itemsIndexed(l) { i, s ->
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = when { s.ben -> Alignment.End; s.kim.isEmpty() -> Alignment.CenterHorizontally; else -> Alignment.Start }) {
+                    // Ters listede ayri durursa mesajin altina duserdi.
+                    if (l.getOrNull(i + 1)?.gun != s.gun) Yazi(s.gun, Modifier.fillMaxWidth().padding(vertical = 6.dp), 12.sp, r.soluk, orta = true)
                     if (Uyg.d.oda && !s.ben && s.kim.isNotEmpty()) Yazi(s.kim, Modifier.padding(start = 12.dp, bottom = 2.dp), 12.sp, r.soluk)
-                    Yazi(s.yazi, Modifier.widthIn(max = 280.dp).clip(RoundedCornerShape(18.dp)).background(if (s.ben) r.mavi else if (s.kim.isEmpty()) Color.Transparent else r.yumusak).padding(horizontal = 14.dp, vertical = 9.dp), 15.sp, if (s.ben) Color.White else if (s.kim.isEmpty()) r.soluk else r.yazi)
+                    Row(Modifier.widthIn(max = 280.dp).clip(RoundedCornerShape(18.dp)).background(if (s.ben) r.mavi else if (s.kim.isEmpty()) Color.Transparent else r.yumusak).padding(horizontal = 14.dp, vertical = 9.dp).semantics(mergeDescendants = true) { }, Arrangement.spacedBy(8.dp)) {
+                        Yazi(s.yazi, Modifier.weight(1f, false).alignBy(LastBaseline), 15.sp, if (s.ben) Color.White else if (s.kim.isEmpty()) r.soluk else r.yazi)
+                        Yazi(s.saat, Modifier.alignBy(LastBaseline), 11.sp, if (s.ben) Color.White.copy(alpha = .85f) else r.soluk, satir = 1)
+                    }
                 }
             }
         }

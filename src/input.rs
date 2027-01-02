@@ -15,6 +15,8 @@ pub struct Injector {
 const HOLD: Duration = Duration::from_millis(40);
 /// Ayni tusa yeniden basmadan once: arada birakildigi da gorulsun.
 const GAP: Duration = Duration::from_millis(25);
+/// Yapistirilan yazida iki harf arasi: 60 kare cizen oyun harfleri ayri karelerde gorur.
+pub const STEP: Duration = Duration::from_millis(20);
 /// Bundan uzun yazi tus tus degil, dogrudan harf olarak yazilir.
 const TYPED: usize = 32;
 
@@ -89,6 +91,7 @@ fn send(id: Id, i: INPUT, down: bool) -> bool {
 
 /// Kisa yaziyi gercek tuslara cevirir: oyunlar ve bazi programlar yalnizca basilan tusu gorur, harf olarak geleni almaz.
 /// Klavyede dogrudan karsiligi olmayan harfler metin olarak kalir.
+/// Hizli yazan biri gibi bir tus kalkmadan sonrakine basilir: her tus HOLD kadar basili kalir ama yazi STEP hizinda akar.
 pub fn typed(t: &str) -> Vec<ToHost> {
     let held = |k: VIRTUAL_KEY| unsafe { GetAsyncKeyState(k.0 as i32) } < 0;
     // PC'nin basindaki kisi Ctrl ya da Shift'e basiyorsa harf kisayola donusmesin.
@@ -97,6 +100,9 @@ pub fn typed(t: &str) -> Vec<ToHost> {
     }
     let (caps, layout) = unsafe { (GetKeyState(VK_CAPITAL.0 as i32) & 1 == 1, GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), None))) };
     let mut out = vec![];
+    let k = |(vk, scan): (u16, u16), down| ToHost::Key { vk, scan, ext: false, down };
+    const SHIFT: (u16, u16) = (0x10, 0x2A);
+    let (mut held, mut up) = (None::<(u16, u16)>, false);
     for c in t.chars() {
         let key = match c { '\n' => Some((0x0D, 0x1C, false)), '\t' => Some((0x09, 0x0F, false)), _ => (c == ' ' || c.is_alphanumeric() && !(caps && c.is_alphabetic())).then(|| {
             let mut u = [0; 2];
@@ -108,16 +114,32 @@ pub fn typed(t: &str) -> Vec<ToHost> {
         }).flatten() };
         match key {
             Some((vk, scan, shift)) => {
-                let s = |down| ToHost::Key { vk: 0x10, scan: 0x2A, ext: false, down };
-                let k = |down| ToHost::Key { vk, scan, ext: false, down };
-                out.extend(shift.then(|| s(true)).into_iter().chain([k(true), k(false)]).chain(shift.then(|| s(false))));
+                let key = (vk, scan);
+                // Ayni harf ya da Shift degisimi: onceki once kalkar.
+                if shift != up || held == Some(key) {
+                    out.extend(held.take().map(|h| k(h, false)));
+                }
+                if shift != up {
+                    out.push(k(SHIFT, shift));
+                    up = shift;
+                }
+                out.push(k(key, true));
+                out.extend(held.replace(key).map(|h| k(h, false)));
             }
-            None => match out.last_mut() {
-                Some(ToHost::Text(t)) => t.push(c),
-                _ => out.push(ToHost::Text(c.into())),
-            },
+            None => {
+                out.extend(held.take().map(|h| k(h, false)));
+                if std::mem::take(&mut up) {
+                    out.push(k(SHIFT, false));
+                }
+                match out.last_mut() {
+                    Some(ToHost::Text(t)) => t.push(c),
+                    _ => out.push(ToHost::Text(c.into())),
+                }
+            }
         }
     }
+    out.extend(held.map(|h| k(h, false)));
+    out.extend(up.then(|| k(SHIFT, false)));
     out
 }
 
@@ -341,9 +363,20 @@ mod tests {
         let l = typed("12\n");
         let t = l.iter().map(|m| match m { ToHost::Key { vk, scan, down, .. } => format!("{vk:x}:{scan}{}", if *down { '+' } else { '-' }), ToHost::Text(t) => format!("{t:?}"), _ => unreachable!() }).collect::<Vec<_>>();
         // Kullanici o an Shift'e basiyorsa yazi oldugu gibi kalir.
-        assert!(t == ["31:2+", "31:2-", "32:3+", "32:3-", "d:28+", "d:28-"] || t == ["\"12\\n\""], "{t:?}");
+        assert!(t == ["31:2+", "32:3+", "31:2-", "d:28+", "32:3-", "d:28-"] || t == ["\"12\\n\""], "{t:?}");
         assert!(matches!(&typed("€😀")[..], [ToHost::Text(t)] if t == "€😀"));
         assert!(matches!(&typed(&"1".repeat(TYPED + 1))[..], [ToHost::Text(_)]));
+        // Her tus bir kez basilir, bir kez birakilir; basiliyken yeniden basilmaz ve en cok iki harf ust uste biner.
+        for s in ["aab", "aAbB", "Ali 11!", "sElAm\n", "toplanti saat 15"] {
+            let (mut on, mut n) = (HashSet::new(), 0);
+            for m in typed(s) {
+                let ToHost::Key { scan, down, .. } = m else { continue };
+                assert!(if down { on.insert(scan) } else { on.remove(&scan) }, "{s}: {scan}");
+                n += (down && scan != 0x2A) as usize;
+                assert!(on.iter().filter(|x| **x != 0x2A).count() <= 2);
+            }
+            assert!(on.is_empty() && n <= s.len(), "{s}");
+        }
         assert!(typed("").is_empty() || matches!(&typed("")[..], [ToHost::Text(_)]));
     }
 

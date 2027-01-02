@@ -1,3 +1,7 @@
+- Sohbette her mesajın saati ve günü yazar, mesaj kutusunun yanındaki gülen yüzden emoji seçersin. Telefondan gelen emojiler de renkli görünür.
+- Eylemler'e "Ekran klavyesi" eklendi: karşı bilgisayarda Windows'un ekran klavyesini açar, bir daha basınca kapatır.
+- Telefondan ya da uzaktan yapıştırılan kısa yazılar yaklaşık iki kat hızlı yazılır.
+- Telefon 0.3.2 ile ok tuşları ve diğer özel tuşlar parmağını kaldırana kadar basılı kalır, takılmaz.
 - Yankı önleme: arkadaşın hoparlörden dinlerken senin sesin sana geri dönmez, klavye ve arka plan sesi azalır. Sesi geri gönderen kişide de bu sürüm olmalı.
 - Ctrl+Shift+Esc ve Eylemler'deki Görev Yöneticisi artık karşı bilgisayarda açılır.
 - Telefondan ya da uzaktan kısa basılan tuşlar oyunlarda da algılansın diye biraz daha uzun basılı kalır.

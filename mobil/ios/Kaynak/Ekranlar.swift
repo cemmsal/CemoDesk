@@ -241,7 +241,6 @@ private struct Numara: View {
     @EnvironmentObject private var u: Uyg
     @Environment(\.renk) private var r
     @State private var n = ""
-    @State private var sifreli = false
     @State private var sifre = ""
     @State private var uyari = false
     @FocusState private var odak: Bool
@@ -257,9 +256,9 @@ private struct Numara: View {
             }
             if n.count > 10 { Text("Numara en fazla 10 hane olur.").font(.subheadline).foregroundStyle(r.uyari) }
             if uyari { Text("Kopyaladığın yazıda numara bulamadım.").font(.subheadline).foregroundStyle(r.uyari) }
-            if sifreli { TextField("Sana verdiği şifre", text: $sifre).textInputAutocapitalization(.never).autocorrectionDisabled().multilineTextAlignment(.center).frame(minHeight: 32).modifier(Alan(yuvarlak: false)) }
-            Dugme(ad: "Bağlan", acik: (9...10).contains(n.count)) { odak = false; u.izle(n, sifreli ? sifre.trimmingCharacters(in: .whitespaces) : "", "") }
-            Dugme(ad: sifreli ? "Şifresiz bağlan" : "Şifre de verdiyse ekle", tur: .bos, boy: 46) { sifreli.toggle(); sifre = "" }
+            TextField("Şifre (isteğe bağlı)", text: $sifre).textInputAutocapitalization(.never).autocorrectionDisabled().multilineTextAlignment(.center).frame(minHeight: 32).modifier(Alan(yuvarlak: false))
+            Text("Arkadaşın şifre verdiyse yaz, onay beklemeden girersin.").font(.footnote).foregroundStyle(r.soluk).multilineTextAlignment(.center)
+            Dugme(ad: "Bağlan", acik: (9...10).contains(n.count)) { odak = false; u.izle(n, sifre.trimmingCharacters(in: .whitespaces), "") }
         }
         Kart(ic: .init(top: 6, leading: 16, bottom: 6, trailing: 16)) {
             bilgi("lock", "Karşı taraf onaylar", "Kabul edene kadar ekranı göremezsin.")

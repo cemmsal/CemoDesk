@@ -25,7 +25,7 @@ abstract class Taban {
 
     protected val kisiler = listOf("Mert", "Deniz", "Ali", "Zeynep").mapIndexed { i, a -> Arkadas("$i", a, if (i == 0) "x" else "", 0) }
     protected val cok = listOf("Mert", "Deniz", "Ali", "Zeynep", "Işıl", "İbrahim", "Çağrı", "Gökçe", "Umut", "Selin", "Barış", "Ece").mapIndexed { i, a -> Arkadas("$i", a, if (i == 0) "x" else "", 0, a == "Ali" || a == "Selin") }
-    protected val sohbet = listOf(Satir("Mert (evpc)", "Görüntü geliyor mu?", false), Satir("Deniz (telefon)", "Evet, çok net", true), Satir("Mert (evpc)", "Birazdan başlıyorum", false))
+    protected val sohbet = listOf(Satir("Mert (evpc)", "Görüntü geliyor mu?", false, 1_798_900_320), Satir("Deniz (telefon)", "Evet, çok net 👍", true, 1_798_900_380), Satir("Mert (evpc)", "Birazdan başlıyorum", false, 1_798_900_500))
     protected val izliyor = Durum(1, 0, true, "izliyor", ad = "Mert (evpc)", ekranlar = 2, ses = true, sohbet = sohbet)
 
     protected val giden = mutableListOf<String>()
@@ -135,11 +135,19 @@ class KontrolResmi : Taban() {
         cek("23-buyuk", sende, kontrolde = true, dokunarak = true) { bas("Görüntüyü büyüt"); giden.clear(); c.onNodeWithContentDescription("Bilgisayarın ekranı").performTouchInput { click(center) } }
         org.junit.Assert.assertTrue("$giden", giden.size == 2 && giden[0].endsWith(":true"))
     }
-    @Test fun klavye() { cek("24-klavye", sende.copy(tutulan = 1), kontrolde = true) { basYazi("Klavye") }; c.onNodeWithText("Esc").performTouchInput { click() }; ilerle(); org.junit.Assert.assertTrue("$giden", "14:4" in giden) }
+    @Test fun klavye() { cek("24-klavye", sende.copy(tutulan = 1), kontrolde = true) { basYazi("Klavye") }; bas("Esc"); org.junit.Assert.assertEquals("$giden", listOf("19:260", "19:4"), giden.filter { it.startsWith("19") }) }
     @Test fun klavyeEski() { cek("24b-klavye-eski", sende.copy(yazar = false), kontrolde = true) { basYazi("Klavye") }; c.onNodeWithText("güncellemek", substring = true).assertExists() }
     @Test fun kisayol() { cek("25-kisayol", sende, kontrolde = true) { basYazi("Klavye"); bas("Kısayollar") }; c.onNodeWithText("PC'dekini yapıştır").assertExists(); basYazi("Kopyala"); org.junit.Assert.assertTrue("$giden", "16:3" in giden) }
-    @Test fun tuslar() { cek("26-tuslar", sende, tema = 1, kontrolde = true) { basYazi("Tuşlar") }; basYazi("F5"); basYazi("Home"); basYazi("Ctrl"); org.junit.Assert.assertEquals(listOf("14:22", "14:13", "15:0"), giden) }
-    @Test fun eylemler() { cek("27-eylemler", sende, kontrolde = true) { basYazi("Eylemler") }; basYazi("Görev Yöneticisi"); org.junit.Assert.assertEquals(listOf("16:1"), giden) }
+    @Test fun tuslar() { cek("26-tuslar", sende, tema = 1, kontrolde = true) { basYazi("Tuşlar") }; bas("F5"); bas("Home"); basYazi("Ctrl"); org.junit.Assert.assertEquals(listOf("19:278", "19:22", "19:269", "19:13", "15:0"), giden) }
+    /** Basili tutulan ok art arda basilmaz: bir kez iner, parmak kalkinca bir kez kalkar. */
+    @Test fun basiliOk() {
+        cek("26b-ok", sende, kontrolde = true) { basYazi("Tuşlar") }; giden.clear()
+        c.onNodeWithContentDescription("Sağ ok").performTouchInput { down(center) }; repeat(5) { ilerle() }
+        org.junit.Assert.assertEquals(listOf("19:267"), giden)
+        c.onNodeWithContentDescription("Sağ ok").performTouchInput { up() }; ilerle()
+        org.junit.Assert.assertEquals(listOf("19:267", "19:11"), giden)
+    }
+    @Test fun eylemler() { cek("27-eylemler", sende, kontrolde = true) { basYazi("Eylemler") }; basYazi("Görev Yöneticisi"); basYazi("Eylemler"); basYazi("Ekran klavyesi"); org.junit.Assert.assertEquals(listOf("16:1", "16:8"), giden) }
     @Test fun yapistir() {
         RuntimeEnvironment.getApplication().getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("", "toplantı saat 15.00'te\r\nsalon 2"))
         cek("28-yapistir", sende.copy(pano = false), kontrolde = true) { basYazi("Eylemler"); basYazi("Telefondan yapıştır") }
