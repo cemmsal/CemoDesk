@@ -1,3 +1,11 @@
+- Yankı önleme: arkadaşın hoparlörden dinlerken senin sesin sana geri dönmez, klavye ve arka plan sesi azalır. Sesi geri gönderen kişide de bu sürüm olmalı.
+- Ctrl+Shift+Esc ve Eylemler'deki Görev Yöneticisi artık karşı bilgisayarda açılır.
+- Telefondan ya da uzaktan kısa basılan tuşlar oyunlarda da algılansın diye biraz daha uzun basılı kalır.
+- Arkadaşının listendeki adını kalem simgesinden değiştirebilirsin.
+- Odada birini "Kendim için" ya da oda sahibiysen "Herkes için" susturabilirsin.
+- Bağlanırken şifre kutusu hep görünür, boş bırakabilirsin. CemoDesk'in kutularında Ctrl+C ve Ctrl+V çalışır.
+- Uzun süre izlerken belleğin dolması giderildi.
+- Güvenlik: kontrol iznini geri alınca sırada bekleyen fare ve tuşlar da iptal olur, bas-konuşta tuştan önceki ses gitmez.
 - Sekmeler: aynı anda birden çok arkadaşına bağlan. Birinin ekranındayken üstteki "Yeni bağlantı"ya bas, diğerine bağlan. İlk bağlantın kopmaz, sekmesine tıklayınca kaldığın yerden sürer.
 - Arkadaki sekme görüntü almaz: internet ve işlemci yalnızca baktığın ekran için harcanır. (Karşıdakinde de 1.0 olmalı, eski sürümde görüntü küçük kaliteye iner.)
 - Sekme değiştirince mikrofonun ve kameran kapanır, baktığın ekran tazelenmeden tıklaman karşıya gitmez, arkadaki bilgisayar panonu değiştiremez.

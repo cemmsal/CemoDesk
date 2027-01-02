@@ -166,7 +166,7 @@ struct Izle: View {
         .sheet(isPresented: $ku.eylem, onDismiss: { sonra?(); sonra = nil }) { Eylemler(k: ku, sonra: $sonra).environment(\.renk, tema).presentationDetents([.height(610)]).presentationDragIndicator(.visible) }
         .alert("Bilgisayara yazılsın mı?", isPresented: Binding(get: { ku.yazi != nil }, set: { if !$0 { ku.yazi = nil } }), presenting: ku.yazi) { s in
             Button("Vazgeç", role: .cancel) {}
-            Button("Yaz") { cemo_yapistir(s) }
+            Button("Yaz") { Cekirdek.yapistir(s) }
         } message: { Text(u.yapistirNotu($0)) }
         .alert(kontrol ? "Bağlantı bitsin mi?" : "İzlemeyi bitir?", isPresented: $soru) {
             Button("Devam et", role: .cancel) {}

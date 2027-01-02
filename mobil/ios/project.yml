@@ -9,6 +9,7 @@ targets:
   CemoDesk:
     type: application
     platform: iOS
+    scheme: { testTargets: [CemoDeskDene] }
     sources: [Kaynak, Assets.xcassets, PrivacyInfo.xcprivacy]
     info:
       path: Info.plist
@@ -31,3 +32,15 @@ targets:
         "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": $(SRCROOT)/lib/aarch64-apple-ios-sim
         "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
         OTHER_LDFLAGS: -lcemo_cekirdek -lresolv -framework Security -framework SystemConfiguration -framework Network -framework CoreFoundation
+  # Arayuz denemesi: yalnizca simulatorde, yayinlanan uygulamaya girmez.
+  CemoDeskDene:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Dene]
+    dependencies: [{ target: CemoDesk }]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.cemodesk.mobil.dene
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1"
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64

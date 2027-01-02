@@ -14,9 +14,26 @@ enum Cekirdek {
     }
 
     /// Fare ve tuslar sira beklemez.
-    static func hemen(_ n: Emir, _ v: Int = 0) { cemo_emir(n.rawValue, Int32(clamping: v)) }
-    static func emir(_ n: Emir, _ v: Int = 0) { sira.async { cemo_emir(n.rawValue, Int32(clamping: v)) } }
+    static func hemen(_ n: Emir, _ v: Int = 0) { iz("\(n):\(v)"); cemo_emir(n.rawValue, Int32(clamping: v)) }
+    static func emir(_ n: Emir, _ v: Int = 0) { iz("\(n):\(v)"); sira.async { cemo_emir(n.rawValue, Int32(clamping: v)) } }
+    static func metin(_ s: String) { iz("metin:\(s)"); cemo_metin(s) }
+    static func yapistir(_ s: String) { iz("yapistir:\(s.count)"); cemo_yapistir(s) }
+
+    /// Arayuz denemesi (Dene/Dokunus.swift) cekirdege ne gittigini buradan okur; yayinlanan uygulamada yoktur.
+    static func iz(_ s: @autoclosure () -> String) {
+        #if DEBUG
+        if Izci.acik { let s = s(); DispatchQueue.main.async { Izci.bu.son = String((Izci.bu.son + " " + s).suffix(900)) } }
+        #endif
+    }
 }
+
+#if DEBUG
+final class Izci: ObservableObject {
+    static let bu = Izci()
+    static let acik = ProcessInfo.processInfo.environment["CEMO_IZ"] != nil
+    @Published fileprivate(set) var son = "iz"
+}
+#endif
 
 struct Arkadas: Codable, Identifiable, Equatable {
     var id: String; var ad: String; var sifre: String; var son: Date

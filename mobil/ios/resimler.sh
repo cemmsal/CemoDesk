@@ -2,8 +2,7 @@
 # Mac'te: simulatorde her ekranin resmini ceker. sh resimler.sh CemoDesk.app cikti/
 set -e
 K="$(cd "$(dirname "$0")" && pwd)/deneme/klip.bin"; A="$1"; C="$2"; mkdir -p "$C"
-D=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; l=[d for k,v in json.load(sys.stdin)["devices"].items() if "iOS" in k for d in v if d["name"].startswith("iPhone")]; l.sort(key=lambda d: "Pro" in d["name"] and "Max" not in d["name"]); print(l[-1]["udid"]); print(l[-1]["name"],file=sys.stderr)')
-xcrun simctl bootstatus "$D" -b > /dev/null
+D=$(sh "$(dirname "$0")/cihaz.sh")
 xcrun simctl install "$D" "$A"
 cek() { ad=$1; shift; env "$@" xcrun simctl launch --terminate-running-process "$D" com.cemodesk.mobil > /dev/null; sleep "${BEKLE:-3}"; xcrun simctl io "$D" screenshot "$C/$ad.png" > /dev/null 2>&1; echo "$ad"; }
 E=SIMCTL_CHILD_CEMO_EKRAN T=SIMCTL_CHILD_CEMO_TEMA V=SIMCTL_CHILD_CEMO_KLIP

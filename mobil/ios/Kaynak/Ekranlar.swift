@@ -44,6 +44,9 @@ struct Kok: View {
         }
         // iPhone uygulama degistirme ekrani icin resim ceker: arkadasinin ekrani ve mesajlar orada kalmasin.
         .overlay { if u.izliyor, !u.deneme, faz != .active { Color(hex: 0x080B12).ignoresSafeArea() } }
+        #if DEBUG
+        .overlay(alignment: .topLeading) { if Izci.acik { IzYazisi() } }
+        #endif
         .environment(\.renk, r).foregroundStyle(r.yazi)
         .onChange(of: u.izliyor) { i in
             UIApplication.shared.isIdleTimerDisabled = i
@@ -51,6 +54,13 @@ struct Kok: View {
         }
     }
 }
+
+#if DEBUG
+private struct IzYazisi: View {
+    @ObservedObject private var i = Izci.bu
+    var body: some View { Text(i.son).font(.system(size: 6)).lineLimit(1).frame(width: 40).foregroundStyle(.clear).allowsHitTesting(false).accessibilityIdentifier("iz") }
+}
+#endif
 
 private struct AdSor: View {
     @EnvironmentObject private var u: Uyg

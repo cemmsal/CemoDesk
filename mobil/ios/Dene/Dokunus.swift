@@ -1,0 +1,303 @@
+import XCTest
+
+/// Simulatorde gercek dokunuslar. Uygulama ornek ekranla acilir (CEMO_EKRAN): cekirdek calismaz, aga cikilmaz, adlar uydurmadir.
+/// Cekirdege gidecek emirler gorunmeyen "iz" yazisindan okunur (CEMO_IZ).
+final class Dokunus: XCTestCase {
+    private let u = XCUIApplication()
+
+    override func setUp() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    // MARK: yardimcilar
+
+    private func ac(_ ekran: String, _ ek: [String: String] = [:]) {
+        let klip = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("deneme/klip.bin").path
+        u.launchEnvironment = ["CEMO_EKRAN": ekran, "CEMO_IZ": "1", "CEMO_KLIP": klip].merging(ek) { $1 }
+        u.launch()
+    }
+    /// Simgenin adi dugmenin adindan once okunabilir: sonuna bakilir.
+    private func d(_ ad: String) -> XCUIElement { u.buttons.matching(NSPredicate(format: "label ENDSWITH %@", ad)).firstMatch }
+    private func her(_ ad: String) -> XCUIElement { u.descendants(matching: .any).matching(NSPredicate(format: "label == %@", ad)).firstMatch }
+    private func yazi(_ s: String) -> XCUIElement { u.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", s)).firstMatch }
+    private func gor(_ e: XCUIElement, _ ne: String = "", satir: UInt = #line) { XCTAssertTrue(e.waitForExistence(timeout: 12), "gorunmedi: \(ne) \(e)", line: satir) }
+    private func git(_ e: XCUIElement, satir: UInt = #line) {
+        let s = Date()
+        while e.exists, Date().timeIntervalSince(s) < 8 { RunLoop.current.run(until: Date() + 0.2) }
+        XCTAssertFalse(e.exists, "hala gorunuyor: \(e)", line: satir)
+    }
+    private func olsun(_ ne: String, satir: UInt = #line, _ k: () -> Bool) {
+        let s = Date()
+        while !k(), Date().timeIntervalSince(s) < 8 { RunLoop.current.run(until: Date() + 0.2) }
+        XCTAssertTrue(k(), ne, line: satir)
+    }
+    private func bas(_ ad: String, satir: UInt = #line) { let e = d(ad); gor(e, ad, satir: satir); e.tap() }
+    private var iz: String { u.staticTexts["iz"].label }
+    private func izde(_ s: String, satir: UInt = #line) { olsun("cekirdege gitmedi: \(s), giden: \(iz)", satir: satir) { iz.contains(s) } }
+
+    // MARK: ana ekran
+
+    func testSekmelerVeAyarlar() {
+        ac("ana")
+        gor(yazi("Kimi izleyelim?"))
+        bas("Ayarlar")
+        bas("1 dk")
+        gor(yazi("1 dakika içinde dönersen"))
+        u.swipeUp()
+        bas("Açık")
+        olsun("acik gorunum secilmedi") { d("Açık").isSelected && !d("Koyu").isSelected }
+        bas("Numara")
+        gor(yazi("Numarayla bağlan"))
+        bas("Arkadaşlar")
+        gor(yazi("Kimi izleyelim?"))
+    }
+
+    func testIlkAcilistaAdSorulur() {
+        ac("ad")
+        let a = u.textFields["Takma adın"]
+        gor(a)
+        XCTAssertFalse(d("Devam").isEnabled)
+        a.tap(); a.typeText("Deneme")
+        bas("Devam")
+        gor(yazi("Kimi izleyelim?"))
+    }
+
+    func testFavori() {
+        ac("ana")
+        bas("Mert favorilere ekle")
+        gor(d("Mert favorilerden çıkar"))
+        bas("Favoriler")
+        gor(d("Mert ekranını izle"))
+        XCTAssertFalse(d("Zeynep ekranını izle").exists)
+        bas("Mert favorilerden çıkar")
+        git(d("Mert ekranını izle"))
+        bas("Tümü")
+        gor(d("Mert favorilere ekle"))
+    }
+
+    func testKaydirma() {
+        ac("ana")
+        let m = d("Mert ekranını izle")
+        gor(m)
+        m.swipeLeft()
+        bas("Çıkar")
+        bas("Vazgeç")
+        gor(m)
+        m.swipeLeft()
+        bas("Çıkar")
+        bas("Listeden çıkar")
+        git(m)
+        let z = d("Zeynep ekranını izle")
+        z.swipeRight()
+        if d("Favori yap").waitForExistence(timeout: 2) { d("Favori yap").tap() }
+        gor(d("Zeynep favorilerden çıkar"))
+    }
+
+    func testArama() {
+        ac("ana", ["CEMO_KISI": "12"])
+        let a = u.textFields["Arkadaş ara"]
+        gor(a)
+        a.tap(); a.typeText("isil")
+        gor(d("Işıl ekranını izle"))
+        git(d("Mert ekranını izle"))
+        bas("Aramayı temizle")
+        gor(d("Mert ekranını izle"))
+    }
+
+    // MARK: baglanma
+
+    func testNumaraVeSifre() {
+        ac("numara")
+        let n = u.textFields["Numara"], b = u.buttons["Bağlan"]
+        gor(n)
+        XCTAssertFalse(b.isEnabled)
+        n.tap(); n.typeText("12345678")
+        XCTAssertFalse(b.isEnabled, "8 haneyle baglanilabiliyor")
+        n.typeText("9")
+        olsun("9 haneyle baglanilamiyor") { b.isEnabled }
+        n.typeText("01")
+        gor(yazi("en fazla 10 hane"))
+        XCTAssertFalse(b.isEnabled)
+        n.typeText(XCUIKeyboardKey.delete.rawValue + XCUIKeyboardKey.delete.rawValue)
+        olsun("silince duzelmedi") { b.isEnabled }
+        bas("Şifre de verdiyse ekle")
+        let s = u.textFields["Sana verdiği şifre"]
+        gor(s)
+        s.tap(); s.typeText("gizli1")
+        bas("Şifresiz bağlan")
+        git(s)
+        b.tap()
+        gor(yazi("Bağlantı yok"))
+        bas("Ana ekran")
+        gor(d("Arkadaşlar"))
+    }
+
+    func testBeklerkenVazgec() {
+        ac("onay")
+        gor(yazi("Onay bekleniyor"))
+        bas("Vazgeç")
+        gor(yazi("Kimi izleyelim?"))
+    }
+
+    /// Numara baskasininsa sifre gitmeden vazgecilir; "Evet" cekirdege tek cevap gonderir.
+    func testKisiSorusu() {
+        ac("benzer")
+        gor(yazi("aynı adı kullanan başka biri"))
+        bas("Vazgeç")
+        gor(yazi("Kimi izleyelim?"))
+        XCTAssertFalse(iz.contains("cevap"), iz)
+        ac("soru")
+        bas("Evet, bağlan")
+        izde("cevap")
+    }
+
+    // MARK: izleme
+
+    func testIzlemeVeTamEkran() {
+        ac("izle")
+        let m = u.textFields["Mesaj yaz"]
+        gor(m)
+        bas("Ayar")
+        bas("önce kare hızı")
+        izde("kalite:2")
+        bas("Monitör")
+        izde("ekran:1")
+        bas("Tam ekran")
+        gor(d("Dikey görünüme dön"))
+        olsun("yatay olmadi") { u.frame.width > u.frame.height }
+        let alan = her("Menüleri göster ya da gizle")
+        alan.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        olsun("menuler gizlenmedi") { !d("Dikey görünüme dön").isHittable }
+        alan.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        olsun("menuler geri gelmedi") { d("Dikey görünüme dön").isHittable }
+        bas("Dikey görünüme dön")
+        gor(d("Tam ekran"))
+        m.tap(); m.typeText("merhaba")
+        bas("Gönder")
+        olsun("gonderilen mesaj kutuda kaldi") { (m.value as? String ?? "") == "Mesaj yaz" || (m.value as? String ?? "").isEmpty }
+    }
+
+    // MARK: kontrol
+
+    func testKontrolMenusu() {
+        ac("kontrol")
+        gor(d("Klavye"))
+        bas("Tuşlar")
+        bas("Enter")
+        izde("tus:6")
+        bas("F5")
+        izde("tus:22")
+        bas("Ctrl")
+        izde("tut:0")
+        bas("Tuşları kapat")
+        bas("Eylemler")
+        bas("Görev Yöneticisi")
+        izde("kisayol:1")
+        bas("Eylemler")
+        bas("Masaüstünü göster")
+        izde("kisayol:2")
+        bas("Bitir")
+        bas("Devam et")
+        gor(d("Klavye"))
+        bas("Bitir")
+        u.alerts.buttons["Bitir"].tap()
+        izde("bitir")
+        gor(yazi("Kimi izleyelim?"))
+    }
+
+    func testFareYuzeyi() {
+        ac("kontrol")
+        let e = her("Bilgisayarın ekranı")
+        gor(e)
+        e.tap()
+        izde("dokun0"); izde("dokun2")
+        e.swipeLeft()
+        e.press(forDuration: 1)
+        e.pinch(withScale: 2, velocity: 2)
+        // Her inen parmak kalkmis olmali, yoksa fare dugmesi karsida basili kalir.
+        olsun("parmak asili kaldi: \(iz)") { iz.components(separatedBy: "dokun0").count == iz.components(separatedBy: "dokun2").count }
+        gor(d("Klavye"))
+    }
+
+    func testFareDugmeleri() {
+        ac("kontrol", ["CEMO_ALT": "kutu"])
+        let s = her("Sol tık")
+        gor(s)
+        s.tap()
+        izde("dugme:1 dugme:0")
+        her("Sağ tık").tap()
+        izde("dugme:3 dugme:2")
+        bas("Aşağı kaydır")
+        izde("teker:65416")
+    }
+
+    func testKlavyeVeYapistir() {
+        ac("kontrol")
+        bas("Klavye")
+        gor(d("Kısayollar"))
+        u.typeText("Selam\n")
+        izde("metin:S"); izde("metin:m"); izde("tus:6")
+        XCTAssertFalse(d("Telefondan yapıştır").exists, "yeni yazi kopyalanmadan dugme cikti")
+        bas("Kısayollar")
+        let tel = d("Telefondan yapıştır"), pc = u.buttons.matching(NSPredicate(format: "label CONTAINS %@", "PC'dekini yapıştır")).firstMatch
+        gor(tel); gor(pc)
+        XCTAssertLessThan(tel.frame.minY, pc.frame.minY, "telefondaki once gelmeli")
+        pc.tap()
+        izde("kisayol:4")
+        // Baska uygulamada kopyalayip donunce dugme kendiliginden cikar.
+        XCUIDevice.shared.press(.home)
+        UIPasteboard.general.string = "toplanti saat 15"
+        RunLoop.current.run(until: Date() + 1)
+        u.activate()
+        if !d("Kısayollar").waitForExistence(timeout: 4) { bas("Klavye") }
+        bas("Telefondan yapıştır")
+        // iPhone'un kendi izin sorusu.
+        let izin = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow Paste"]
+        if izin.waitForExistence(timeout: 4) { izin.tap() }
+        gor(u.alerts["Bilgisayara yazılsın mı?"])
+        gor(yazi("toplanti saat 15"))
+        u.alerts.buttons["Yaz"].tap()
+        izde("yapistir")
+    }
+
+    func testYatayKontrol() {
+        ac("kontrol")
+        gor(d("Klavye"))
+        XCUIDevice.shared.orientation = .landscapeLeft
+        gor(d("Dikey"))
+        for ad in ["Fare", "Klavye", "Tuşlar", "Eylemler", "Dikey"] {
+            XCTAssertTrue(d(ad).isHittable, "\(ad) dugmesine basilamiyor")
+            XCTAssertTrue(u.frame.contains(d(ad).frame), "\(ad) ekrandan tasiyor")
+        }
+        bas("Tuşlar")
+        bas("Esc")
+        izde("tus:4")
+        bas("Dikey")
+        olsun("dikeye donmedi") { u.frame.height > u.frame.width }
+        gor(d("Klavye"))
+    }
+
+    func testIzinYoksa() {
+        ac("kontrol", ["CEMO_ALT": "ret"])
+        gor(yazi("İzin verilmedi"))
+        bas("Yeniden iste")
+        gor(yazi("Kontrol izni istendi"))
+        izde("kontrolIste")
+        bas("Yalnızca izle")
+        gor(u.textFields["Mesaj yaz"])
+    }
+
+    /// Yazilar dugmelere ve satirlara sigiyor mu ("sad..." gibi kesilme olmasin).
+    func testYaziKesilmiyor() throws {
+        guard #available(iOS 17, *) else { return }
+        for e in ["ana", "bos", "numara", "ayar", "ad", "onay", "soru", "kapandi", "izle", "kontrol"] {
+            ac(e)
+            RunLoop.current.run(until: Date() + 1)
+            try u.performAccessibilityAudit(for: .textClipped) { s in
+                XCTFail("\(e): kesilen yazi: \(s.element?.label ?? "?") \(s.compactDescription)")
+                return true
+            }
+        }
+    }
+}

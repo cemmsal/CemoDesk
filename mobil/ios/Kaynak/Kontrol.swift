@@ -110,6 +110,7 @@ struct ElYuzeyi: UIViewRepresentable {
         let (yuzey, p, b, indi) = (self.yuzey, self.p, self.$g, self.indi)
         v.ver = { tur, no, n, t in
             if tur == 0 { indi() }
+            if tur != 1 { Cekirdek.iz("dokun\(tur)") }
             let w = b.wrappedValue.sinirli(p), s = w.ekranda(p, n)
             return cemo_dokun(yuzey, tur, no, Float(n.x), Float(n.y), Float(s.x), Float(s.y), Float(p.gw * w.buyut), Float(p.gh * w.buyut), w.buyut > 1, t)
         }
@@ -158,7 +159,7 @@ final class TusAlani: UIView, UIKeyInput {
         switch s {
         case "\n": Cekirdek.hemen(.tus, Tus.enter)
         case "\t": Cekirdek.hemen(.tus, Tus.tab)
-        default: cemo_metin(s)
+        default: Cekirdek.metin(s)
         }
     }
     func deleteBackward() { Cekirdek.hemen(.tus, Tus.geri) }
